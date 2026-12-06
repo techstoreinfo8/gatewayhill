@@ -3,10 +3,14 @@ from app.services.video_metadata import extract_video_metadata
 from pathlib import Path
 
 from uuid import uuid4
-
+from app.services.storage import (
+    upload_file,
+    create_presigned_url,
+    delete_file,
+)
 from fastapi import FastAPI, File, HTTPException, UploadFile, Depends
 from fastapi.middleware.cors import CORSMiddleware
-from fastapi.responses import FileResponse
+from fastapi.responses import FileResponse, RedirectResponse
 from sqlalchemy.orm import Session
 from sqlalchemy import select
 
@@ -78,6 +82,7 @@ def health_check():
     }
 
 
+
 @app.post("/api/videos/upload")
 async def upload_video(
     file: UploadFile = File(...),
@@ -105,8 +110,10 @@ async def upload_video(
 
     video_id = str(uuid4())
     saved_filename = f"{video_id}{extension}"
+    object_key = f"videos/{saved_filename}"
     destination = UPLOAD_DIR / saved_filename
     total_size = 0
+    uploaded_to_storage = False
 
     try:
         with destination.open("wb") as output:
@@ -120,12 +127,24 @@ async def upload_video(
                     )
 
                 output.write(chunk)
+
         metadata = extract_video_metadata(str(destination))
+
+        upload_file(
+            str(destination),
+            object_key,
+            content_type=(
+                "video/mp4" if extension == ".mp4"
+                else "video/quicktime"
+            ),
+        )
+        uploaded_to_storage = True
+
         video = Video(
             id=video_id,
             original_filename=file.filename or "video",
             saved_filename=saved_filename,
-            file_path=str(destination),
+            file_path=object_key,
             size_bytes=total_size,
             status="uploaded",
             duration_seconds=metadata["duration_seconds"],
@@ -140,21 +159,29 @@ async def upload_video(
 
         db.add(video)
         db.commit()
+        db.refresh(video)
 
     except HTTPException:
         db.rollback()
-        destination.unlink(missing_ok=True)
+        if uploaded_to_storage:
+            delete_file(object_key)
         raise
 
     except Exception as exc:
         db.rollback()
-        destination.unlink(missing_ok=True)
+        if uploaded_to_storage:
+            try:
+                delete_file(object_key)
+            except Exception:
+                pass
+
         raise HTTPException(
             status_code=500,
-            detail="Unable to save video or its database record.",
+            detail="Unable to upload video to storage or save its database record.",
         ) from exc
 
     finally:
+        destination.unlink(missing_ok=True)
         await file.close()
 
     return {
@@ -162,7 +189,7 @@ async def upload_video(
         "message": "Video uploaded successfully.",
         "video": {
             "id": video_id,
-            "original_filename": file.filename,
+            "original_filename": video.original_filename,
             "saved_filename": saved_filename,
             "size_bytes": total_size,
             "status": "uploaded",
@@ -208,6 +235,7 @@ def get_videos(db: Session = Depends(get_db)):
         ],
     }
 
+
 @app.get("/api/videos/{video_id}/stream")
 def stream_video(
     video_id: str,
@@ -221,32 +249,29 @@ def stream_video(
             detail="Video not found.",
         )
 
-    file_path = Path(video.file_path).resolve()
-    upload_directory = UPLOAD_DIR.resolve()
-
-    # Ensure the requested file belongs to the uploads directory.
-    if file_path.parent != upload_directory:
+    if not video.file_path.startswith("videos/"):
         raise HTTPException(
-            status_code=403,
-            detail="Invalid video file path.",
+            status_code=400,
+            detail="Video storage reference is invalid.",
         )
 
-    if not file_path.is_file():
-        raise HTTPException(
-            status_code=404,
-            detail="Video file not found.",
+    try:
+        signed_url = create_presigned_url(
+            video.file_path,
+            expires_in=3600,
         )
 
-    media_type = (
-        "video/mp4"
-        if file_path.suffix.lower() == ".mp4"
-        else "video/quicktime"
-    )
+        return RedirectResponse(
+            url=signed_url,
+            status_code=307,
+        )
 
-    return FileResponse(
-        path=str(file_path),
-        media_type=media_type,
-    )
+    except Exception as exc:
+        raise HTTPException(
+            status_code=500,
+            detail="Unable to generate video streaming link.",
+        ) from exc
+
 
 from app.api.routes.voiceover import router as voiceover_router
 

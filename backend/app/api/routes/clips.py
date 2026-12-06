@@ -1,26 +1,28 @@
+
+import tempfile
 from pathlib import Path
 from uuid import uuid4
 
 from fastapi import APIRouter, Depends, HTTPException
-from fastapi.responses import FileResponse
+from fastapi.responses import RedirectResponse
 from sqlalchemy.orm import Session
 
 from app.core.database import get_db
 from app.models import Video, Clip
 from app.schemas.clip import ClipCreateRequest
 from app.services.video_clipper import create_video_clip
+from app.services.storage import (
+    download_file,
+    upload_file,
+    create_presigned_url,
+    delete_file,
+)
 
 
 router = APIRouter(
     prefix="/api/clips",
     tags=["Video Clips"],
 )
-
-BASE_DIR = Path(__file__).resolve().parents[3]
-UPLOAD_DIR = BASE_DIR / "uploads"
-PROCESSED_DIR = BASE_DIR / "processed"
-
-PROCESSED_DIR.mkdir(parents=True, exist_ok=True)
 
 
 @router.post("/create")
@@ -36,18 +38,10 @@ def create_clip(
             detail="Original video not found.",
         )
 
-    source_path = Path(video.file_path).resolve()
-
-    if source_path.parent != UPLOAD_DIR.resolve():
+    if not video.file_path.startswith("videos/"):
         raise HTTPException(
-            status_code=403,
-            detail="Invalid original video path.",
-        )
-
-    if not source_path.is_file():
-        raise HTTPException(
-            status_code=404,
-            detail="Original video file is missing.",
+            status_code=400,
+            detail="Original video storage reference is invalid.",
         )
 
     if video.duration_seconds is not None:
@@ -59,31 +53,46 @@ def create_clip(
 
     clip_id = str(uuid4())
     filename = f"{clip_id}.mp4"
-    output_path = PROCESSED_DIR / filename
+    object_key = f"clips/{filename}"
+    uploaded_to_storage = False
 
     try:
-        result = create_video_clip(
-            input_path=str(source_path),
-            output_path=str(output_path),
-            start_seconds=request.start_seconds,
-            end_seconds=request.end_seconds,
-        )
+        with tempfile.TemporaryDirectory() as temp_dir:
+            temp_path = Path(temp_dir)
+            source_path = temp_path / video.saved_filename
+            output_path = temp_path / filename
 
-        clip = Clip(
-            id=clip_id,
-            video_id=video.id,
-            filename=filename,
-            file_path=result["file_path"],
-            start_seconds=request.start_seconds,
-            end_seconds=request.end_seconds,
-            duration_seconds=result["duration_seconds"],
-            size_bytes=result["size_bytes"],
-            status="completed",
-        )
+            download_file(video.file_path, source_path)
 
-        db.add(clip)
-        db.commit()
-        db.refresh(clip)
+            result = create_video_clip(
+                input_path=str(source_path),
+                output_path=str(output_path),
+                start_seconds=request.start_seconds,
+                end_seconds=request.end_seconds,
+            )
+
+            upload_file(
+                str(output_path),
+                object_key,
+                content_type="video/mp4",
+            )
+            uploaded_to_storage = True
+
+            clip = Clip(
+                id=clip_id,
+                video_id=video.id,
+                filename=filename,
+                file_path=object_key,
+                start_seconds=request.start_seconds,
+                end_seconds=request.end_seconds,
+                duration_seconds=result["duration_seconds"],
+                size_bytes=result["size_bytes"],
+                status="completed",
+            )
+
+            db.add(clip)
+            db.commit()
+            db.refresh(clip)
 
         return {
             "success": True,
@@ -102,12 +111,19 @@ def create_clip(
 
     except HTTPException:
         db.rollback()
-        output_path.unlink(missing_ok=True)
+        if uploaded_to_storage:
+            delete_file(object_key)
         raise
 
     except Exception as exc:
         db.rollback()
-        output_path.unlink(missing_ok=True)
+
+        if uploaded_to_storage:
+            try:
+                delete_file(object_key)
+            except Exception:
+                pass
+
         raise HTTPException(
             status_code=500,
             detail="Unable to create or save video clip.",
@@ -151,24 +167,28 @@ def stream_clip(
             detail="Clip not found.",
         )
 
-    file_path = Path(clip.file_path).resolve()
-
-    if file_path.parent != PROCESSED_DIR.resolve():
+    if not clip.file_path.startswith("clips/"):
         raise HTTPException(
-            status_code=403,
-            detail="Invalid clip file path.",
+            status_code=400,
+            detail="Clip storage reference is invalid.",
         )
 
-    if not file_path.is_file():
-        raise HTTPException(
-            status_code=404,
-            detail="Clip file not found.",
+    try:
+        signed_url = create_presigned_url(
+            clip.file_path,
+            expires_in=3600,
         )
 
-    return FileResponse(
-        path=str(file_path),
-        media_type="video/mp4",
-    )
+        return RedirectResponse(
+            url=signed_url,
+            status_code=307,
+        )
+
+    except Exception as exc:
+        raise HTTPException(
+            status_code=500,
+            detail="Unable to generate clip streaming link.",
+        ) from exc
 
 
 @router.get("/{clip_id}/download")
@@ -184,22 +204,26 @@ def download_clip(
             detail="Clip not found.",
         )
 
-    file_path = Path(clip.file_path).resolve()
-
-    if file_path.parent != PROCESSED_DIR.resolve():
+    if not clip.file_path.startswith("clips/"):
         raise HTTPException(
-            status_code=403,
-            detail="Invalid clip file path.",
+            status_code=400,
+            detail="Clip storage reference is invalid.",
         )
 
-    if not file_path.is_file():
-        raise HTTPException(
-            status_code=404,
-            detail="Clip file not found.",
+    try:
+        signed_url = create_presigned_url(
+            clip.file_path,
+            expires_in=3600,
+            download_filename=clip.filename,
         )
 
-    return FileResponse(
-        path=str(file_path),
-        media_type="video/mp4",
-        filename=clip.filename,
-    )
+        return RedirectResponse(
+            url=signed_url,
+            status_code=307,
+        )
+
+    except Exception as exc:
+        raise HTTPException(
+            status_code=500,
+            detail="Unable to generate clip download link.",
+        ) from exc
