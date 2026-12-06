@@ -1,4 +1,5 @@
-﻿from pathlib import Path
+﻿
+from pathlib import Path
 from uuid import UUID
 
 from fastapi import APIRouter, HTTPException
@@ -13,7 +14,7 @@ router = APIRouter(prefix="/api/voiceover", tags=["AI Voiceover"])
 
 class VoiceoverRequest(BaseModel):
     text: str = Field(min_length=1, max_length=10000)
-    voice: str = Field(default="zira")
+    voice: str = Field(default="lessac")
     speed: int = Field(default=0, ge=-5, le=5)
 
 
@@ -79,6 +80,7 @@ def preview_voiceover(audio_id: str):
         },
     )
 
+
 @router.get("/{audio_id}/download")
 def download_voiceover(audio_id: str):
     audio_path = get_audio_file(audio_id)
@@ -87,5 +89,4 @@ def download_voiceover(audio_id: str):
         path=str(audio_path),
         media_type="audio/mpeg",
         filename=audio_path.name,
-        headers={"Content-Disposition": f'attachment; filename="{audio_path.name}"'},
     )

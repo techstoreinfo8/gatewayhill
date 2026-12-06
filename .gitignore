@@ -39,3 +39,6 @@ Thumbs.db
 
 # Backup files
 *.backup
+
+# Piper voice models
+backend/models/

@@ -1,24 +1,27 @@
-﻿import subprocess
+﻿
+import subprocess
 import uuid
+import wave
 from pathlib import Path
 
-import pythoncom
-import win32com.client
+from piper_tts import PiperVoice
+from piper_tts.config import SynthesisConfig
 
 
 BASE_DIR = Path(__file__).resolve().parents[2]
 VOICEOVER_DIR = BASE_DIR / "generated" / "voiceovers"
-VOICEOVER_DIR.mkdir(parents=True, exist_ok=True)
+MODEL_DIR = BASE_DIR / "models" / "piper"
+
+VOICE_MODEL = MODEL_DIR / "en_US-lessac-medium.onnx"
+VOICE_CONFIG = MODEL_DIR / "en_US-lessac-medium.onnx.json"
 
 AVAILABLE_VOICES = {
-    "zira": "Microsoft Zira Desktop",
-    "hazel": "Microsoft Hazel Desktop",
+    "lessac": "en_US-lessac-medium",
 }
-
 
 def generate_voiceover(
     text: str,
-    voice: str = "zira",
+    voice: str = "lessac",
     speed: int = 0,
 ) -> dict:
     if not text or not text.strip():
@@ -30,46 +33,42 @@ def generate_voiceover(
     voice_key = voice.lower()
 
     if voice_key not in AVAILABLE_VOICES:
-        raise ValueError("Unsupported voice. Choose zira or hazel.")
+        raise ValueError("Unsupported voice. Choose lessac.")
 
     if not -5 <= speed <= 5:
         raise ValueError("Speech speed must be between -5 and 5.")
+
+    if not VOICE_MODEL.is_file() or not VOICE_CONFIG.is_file():
+        raise RuntimeError("Piper voice model is not installed.")
+
+    VOICEOVER_DIR.mkdir(parents=True, exist_ok=True)
 
     audio_id = str(uuid.uuid4())
     wav_path = VOICEOVER_DIR / f"{audio_id}.wav"
     mp3_path = VOICEOVER_DIR / f"{audio_id}.mp3"
 
-    pythoncom.CoInitialize()
-
     try:
-        speaker = win32com.client.Dispatch("SAPI.SpVoice")
-        voices = speaker.GetVoices()
-        selected_voice = None
+        piper_voice = PiperVoice.load(
+            VOICE_MODEL,
+            config_path=VOICE_CONFIG,
+        )
 
-        for index in range(voices.Count):
-            candidate = voices.Item(index)
-            if AVAILABLE_VOICES[voice_key] in candidate.GetDescription():
-                selected_voice = candidate
-                break
+        length_scale = 1.0 / (1.0 + speed * 0.1)
+        synthesis_config = SynthesisConfig(length_scale=length_scale)
 
-        if selected_voice is None:
-            raise RuntimeError("Selected Windows speech voice is unavailable.")
+        with wave.open(str(wav_path), "wb") as wav_file:
+            wav_file.setnchannels(1)
+            wav_file.setsampwidth(2)
+            wav_file.setframerate(piper_voice.config.sample_rate)
 
-        speaker.Voice = selected_voice
-        speaker.Rate = speed
-
-        stream = win32com.client.Dispatch("SAPI.SpFileStream")
-        stream.Open(str(wav_path), 3, False)
-
-        try:
-            speaker.AudioOutputStream = stream
-            speaker.Speak(text)
-        finally:
-            stream.Close()
-            speaker.AudioOutputStream = None
+            for chunk in piper_voice.synthesize(
+                text,
+                syn_config=synthesis_config,
+            ):
+                wav_file.writeframes(chunk.audio_int16_bytes)
 
         if not wav_path.is_file() or wav_path.stat().st_size == 0:
-            raise RuntimeError("Windows speech generation produced no audio.")
+            raise RuntimeError("Piper produced no audio.")
 
         subprocess.run(
             [
@@ -100,4 +99,3 @@ def generate_voiceover(
 
     finally:
         wav_path.unlink(missing_ok=True)
-        pythoncom.CoUninitialize()

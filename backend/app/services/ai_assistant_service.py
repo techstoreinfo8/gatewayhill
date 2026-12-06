@@ -1,12 +1,19 @@
 
+import os
 import json
 from urllib.request import Request, urlopen
 from urllib.error import URLError, HTTPError
 
 
-OLLAMA_URL = "http://localhost:11434/api/generate"
-OLLAMA_MODEL = "qwen2.5:1.5b"
+OLLAMA_URL = os.getenv(
+    "OLLAMA_URL",
+    "http://localhost:11434/api/generate",
+)
 
+OLLAMA_MODEL = os.getenv(
+    "OLLAMA_MODEL",
+    "qwen2.5:1.5b",
+)
 
 TASK_PROMPTS = {
     "content_ideas": (

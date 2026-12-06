@@ -174,7 +174,7 @@ type UploadedVideo = {
 function App() {
   const [activePage, setActivePage] = useState('Dashboard')
   const [voiceoverText, setVoiceoverText] = useState('')
-  const [voiceoverVoice, setVoiceoverVoice] = useState('zira')
+  const [voiceoverVoice, setVoiceoverVoice] = useState('lessac')
   const [voiceoverSpeed, setVoiceoverSpeed] = useState(0)
   const [generatingVoiceover, setGeneratingVoiceover] = useState(false)
   const [voiceoverError, setVoiceoverError] = useState('')
@@ -209,6 +209,80 @@ const [clipStart, setClipStart] = useState(0)
 const [editorVideo, setEditorVideo] = useState<VideoRecord | null>(null)
 const [editorStart, setEditorStart] = useState(0)
 const [editorEnd, setEditorEnd] = useState(0)
+const [editorPlayhead, setEditorPlayhead] = useState(0)
+const [editorThumbnails, setEditorThumbnails] = useState<string[]>([])
+const [timelineDrag, setTimelineDrag] = useState<
+  'start' | 'end' | 'playhead' | null
+>(null)
+const editorVideoRef = useRef<HTMLVideoElement>(null)
+useEffect(() => {
+  if (!editorVideo) {
+    setEditorThumbnails([])
+    return
+  }
+
+  let cancelled = false
+  const video = document.createElement('video')
+  const canvas = document.createElement('canvas')
+  const context = canvas.getContext('2d')
+
+  setEditorThumbnails([])
+
+  video.muted = true
+  video.preload = 'auto'
+  video.src = `${API_URL}/api/videos/${editorVideo.id}/stream`
+
+  video.onloadedmetadata = async () => {
+    if (!context || !video.duration || !Number.isFinite(video.duration)) {
+      return
+    }
+
+    canvas.width = 160
+    canvas.height = 90
+
+    const thumbnails: string[] = []
+    const count = 8
+
+    try {
+      for (let i = 0; i < count; i++) {
+        if (cancelled) return
+
+        const time = Math.min(
+          video.duration - 0.05,
+          (video.duration * (i + 0.5)) / count
+        )
+
+        await new Promise<void>((resolve, reject) => {
+          video.onseeked = () => resolve()
+          video.onerror = () => reject(new Error('Video frame seek failed'))
+          video.currentTime = Math.max(0, time)
+        })
+
+        if (cancelled) return
+
+        context.drawImage(video, 0, 0, canvas.width, canvas.height)
+        thumbnails.push(canvas.toDataURL('image/jpeg', 0.65))
+      }
+
+      if (!cancelled) {
+        setEditorThumbnails(thumbnails)
+      }
+    } catch (error) {
+      console.error('Timeline thumbnail generation failed:', error)
+    }
+  }
+
+video.onerror = () => {
+  console.error('Unable to load video for timeline thumbnails')
+}
+
+  return () => {
+    cancelled = true
+    video.pause()
+    video.removeAttribute('src')
+    video.load()
+  }
+}, [editorVideo?.id])
 const [editorGenerating, setEditorGenerating] = useState(false)
 const [editorError, setEditorError] = useState('')
 const [editorExport, setEditorExport] = useState<ClipRecord | null>(null)
@@ -865,7 +939,7 @@ const handleDownloadSrt = async () => {
       onChange={(event) => setVoiceoverVoice(event.target.value)}
       className="w-full rounded-xl border border-white/10 bg-[#0c101c] p-3 text-sm text-white outline-none focus:border-violet-500"
     >
-      <option value="zira">Zira - English (US)</option>
+      <option value="lessac">Lessac - English (US)</option>
       <option value="hazel">Hazel - English (UK)</option>
     </select>
   </div>
@@ -1572,9 +1646,14 @@ const handleDownloadSrt = async () => {
 
   <button
     onClick={() => {
-      setEditorVideo(video)
-      setActivePage('Video Editor')
-    }}
+  setEditorVideo(video)
+  setEditorStart(0)
+  setEditorEnd(video.duration_seconds ?? 0)
+  setEditorPlayhead(0)
+  setEditorExport(null)
+  setEditorError('')
+  setActivePage('Video Editor')
+}}
     className="flex items-center gap-2 rounded-lg border border-cyan-500/30 bg-cyan-500/10 px-4 py-2 text-sm font-semibold text-cyan-300 hover:bg-cyan-500/20"
   >
     <Video size={16} />
@@ -1980,12 +2059,16 @@ const handleDownloadSrt = async () => {
           <div className="space-y-5 lg:col-span-2">
             <div className="overflow-hidden rounded-2xl border border-white/10 bg-black p-2">
               <video
-                key={editorVideo.id}
-                src={`${API_URL}/api/videos/${editorVideo.id}/stream`}
-                controls
-                playsInline
-                className="max-h-[520px] w-full rounded-xl"
-              />
+  ref={editorVideoRef}
+  key={editorVideo.id}
+  src={`${API_URL}/api/videos/${editorVideo.id}/stream`}
+  controls
+  playsInline
+  onTimeUpdate={(event) =>
+    setEditorPlayhead(event.currentTarget.currentTime)
+  }
+  className="max-h-[520px] w-full rounded-xl"
+/>
             </div>
 
             <div className="rounded-2xl border border-white/10 bg-[#101624] p-5">
@@ -1993,6 +2076,155 @@ const handleDownloadSrt = async () => {
               <p className="mt-1 text-sm text-slate-400">
                 Set the start and end points for your export.
               </p>
+
+
+
+<div className="mt-6 rounded-xl border border-white/10 bg-[#0b1220] p-5">
+  {(() => {
+    const duration = editorVideo.duration_seconds ?? 0
+    const startPercent = duration > 0 ? (editorStart / duration) * 100 : 0
+    const endPercent = duration > 0 ? (editorEnd / duration) * 100 : 100
+    const playheadPercent =
+      duration > 0 ? (editorPlayhead / duration) * 100 : 0
+
+    const handleTimelineMove = (
+      event: React.PointerEvent<HTMLDivElement>
+    ) => {
+      if (!timelineDrag || duration <= 0) return
+
+      const rect = event.currentTarget.getBoundingClientRect()
+      const ratio = Math.max(
+        0,
+        Math.min(1, (event.clientX - rect.left) / rect.width)
+      )
+      const value = Math.round(ratio * duration * 10) / 10
+      const minGap = Math.min(0.1, duration)
+
+      if (timelineDrag === 'start') {
+        setEditorStart(Math.min(value, Math.max(0, editorEnd - minGap)))
+      } else if (timelineDrag === 'end') {
+        setEditorEnd(Math.max(value, Math.min(duration, editorStart + minGap)))
+      } else {
+        setEditorPlayhead(value)
+
+        if (editorVideoRef.current) {
+          editorVideoRef.current.currentTime = value
+        }
+      }
+    }
+
+    const beginTimelineDrag = (
+      event: React.PointerEvent<HTMLButtonElement>,
+      handle: 'start' | 'end' | 'playhead'
+    ) => {
+      event.preventDefault()
+      setTimelineDrag(handle)
+      event.currentTarget.parentElement?.setPointerCapture(event.pointerId)
+    }
+
+    return (
+      <>
+        <div className="mb-4 flex items-center justify-between">
+          <h3 className="font-semibold text-white">Visual Timeline</h3>
+          <span className="text-xs text-cyan-300">
+            {editorPlayhead.toFixed(1)}s / {duration.toFixed(1)}s
+          </span>
+        </div>
+
+        <div className="mb-2 flex justify-between text-xs text-slate-400">
+          <span>00:00</span>
+          <span>{duration.toFixed(1)}s</span>
+        </div>
+
+        <div
+          className="relative h-12 touch-none select-none"
+          onPointerMove={handleTimelineMove}
+          onPointerUp={() => setTimelineDrag(null)}
+          onPointerCancel={() => setTimelineDrag(null)}
+          onLostPointerCapture={() => setTimelineDrag(null)}
+        >
+
+          {/* Video thumbnail previews */}
+{editorThumbnails.map((thumbnail, index) => (
+  <img
+    key={index}
+    src={thumbnail}
+    alt={`Video frame ${index + 1}`}
+    draggable={false}
+    className="absolute top-1/2 h-8 -translate-y-1/2 object-cover opacity-80"
+    style={{
+      left: `${(index / editorThumbnails.length) * 100}%`,
+      width: `${100 / editorThumbnails.length}%`,
+    }}
+  />
+))}
+          {/* Timeline background */}
+          <div className="absolute left-0 right-0 top-1/2 h-4 -translate-y-1/2 rounded-full bg-slate-700/30" />
+
+          {/* Selected video section */}
+          <div
+            className="absolute top-1/2 h-4 -translate-y-1/2 rounded-sm bg-cyan-500/60"
+            style={{
+              left: `${startPercent}%`,
+              width: `${Math.max(0, endPercent - startPercent)}%`,
+            }}
+          />
+
+          {/* Start handle */}
+          <button
+            type="button"
+            aria-label="Drag trim start"
+            title="Drag trim start"
+            onPointerDown={(event) => beginTimelineDrag(event, 'start')}
+            className="absolute top-1/2 z-20 h-9 w-4 -translate-x-1/2 -translate-y-1/2 cursor-ew-resize touch-none rounded-md border-2 border-white bg-cyan-400 shadow-lg"
+            style={{ left: `${startPercent}%` }}
+          />
+
+          {/* End handle */}
+          <button
+            type="button"
+            aria-label="Drag trim end"
+            title="Drag trim end"
+            onPointerDown={(event) => beginTimelineDrag(event, 'end')}
+            className="absolute top-1/2 z-20 h-9 w-4 -translate-x-1/2 -translate-y-1/2 cursor-ew-resize touch-none rounded-md border-2 border-white bg-cyan-400 shadow-lg"
+            style={{ left: `${endPercent}%` }}
+          />
+
+          {/* Playhead */}
+          <button
+            type="button"
+            aria-label="Drag playhead"
+            title="Drag playhead"
+            onPointerDown={(event) => beginTimelineDrag(event, 'playhead')}
+            className="absolute top-0 z-30 h-12 w-1 -translate-x-1/2 cursor-ew-resize touch-none rounded-full bg-violet-400 shadow-lg"
+            style={{ left: `${playheadPercent}%` }}
+          />
+        </div>
+
+        <div className="mt-2 flex flex-wrap justify-between gap-3 text-xs">
+          <span className="text-cyan-300">
+            Start: {editorStart.toFixed(1)}s
+          </span>
+          <span className="text-violet-300">
+            Playhead: {editorPlayhead.toFixed(1)}s
+          </span>
+          <span className="text-cyan-300">
+            End: {editorEnd.toFixed(1)}s
+          </span>
+        </div>
+
+        <div className="mt-5 flex items-center justify-between rounded-lg bg-white/5 p-3">
+          <span className="text-sm text-slate-400">Selected section</span>
+          <span className="font-semibold text-cyan-300">
+            {(editorEnd - editorStart).toFixed(1)} seconds
+          </span>
+        </div>
+      </>
+    )
+  })()}
+</div>
+
+
 
               <div className="mt-5 grid gap-4 sm:grid-cols-2">
                 <label className="text-sm text-slate-300">
