@@ -230,6 +230,7 @@ useEffect(() => {
 
   video.muted = true
   video.preload = 'auto'
+  video.crossOrigin = 'anonymous'
   video.src = `${API_URL}/api/videos/${editorVideo.id}/stream`
 
   video.onloadedmetadata = async () => {
