@@ -3,17 +3,19 @@ import subprocess
 from pathlib import Path
 import time
 from datetime import datetime, timezone
-import cv2
-from ultralytics import YOLO
+
+
 
 
 _model = None
 
 
 def get_yolo_model():
+
     global _model
 
     if _model is None:
+        from ultralytics import YOLO
         _model = YOLO("yolo11n.pt")
 
     return _model
@@ -24,6 +26,7 @@ def create_subject_tracked_video(
     output_path: str,
     progress_callback=None,
 ) -> dict:
+    import cv2
     source = Path(input_path).resolve()
     destination = Path(output_path).resolve()
     processing_started_at = datetime.now(timezone.utc)

@@ -1,5 +1,3 @@
-from faster_whisper import WhisperModel
-
 
 _model = None
 
@@ -8,6 +6,8 @@ def get_whisper_model():
     global _model
 
     if _model is None:
+        from faster_whisper import WhisperModel
+
         _model = WhisperModel(
             "base",
             device="cpu",
@@ -43,6 +43,7 @@ def generate_captions(video_path: str) -> dict:
         "total_segments": len(captions),
         "captions": captions,
     }
+
 
 def format_srt(captions: list) -> str:
     """Convert Whisper caption segments into SRT subtitle format."""

@@ -4,8 +4,7 @@ import uuid
 import wave
 from pathlib import Path
 
-from piper_tts import PiperVoice
-from piper_tts.config import SynthesisConfig
+
 
 
 BASE_DIR = Path(__file__).resolve().parents[2]
@@ -24,6 +23,8 @@ def generate_voiceover(
     voice: str = "lessac",
     speed: int = 0,
 ) -> dict:
+    from piper_tts import PiperVoice
+    from piper_tts.config import SynthesisConfig
     if not text or not text.strip():
         raise ValueError("Speech text cannot be empty.")
 
