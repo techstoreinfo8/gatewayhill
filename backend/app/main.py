@@ -1,3 +1,5 @@
+import logging
+logger = logging.getLogger(__name__)
 import os
 from app.services.video_metadata import extract_video_metadata
 from pathlib import Path
@@ -168,6 +170,7 @@ async def upload_video(
         raise
 
     except Exception as exc:
+        logger.exception("Video upload failed")
         db.rollback()
         if uploaded_to_storage:
             try:
@@ -234,6 +237,113 @@ def get_videos(db: Session = Depends(get_db)):
             for video in videos
         ],
     }
+
+
+
+@app.delete("/api/videos/{video_id}")
+def delete_video(
+    video_id: str,
+    db: Session = Depends(get_db),
+):
+    video = db.get(Video, video_id)
+
+    if not video:
+        raise HTTPException(
+            status_code=404,
+            detail="Project not found.",
+        )
+
+    clips = db.scalars(
+        select(Clip).where(Clip.video_id == video_id)
+    ).all()
+
+    def resolve_asset(storage_path, object_prefix, local_root):
+        value = str(storage_path or "").strip()
+
+        # New Supabase Storage object keys.
+        if value.startswith(f"{object_prefix}/"):
+            parts = value.replace("\\", "/").split("/")
+
+            if any(part in {"", ".", ".."} for part in parts[1:]):
+                raise HTTPException(
+                    status_code=400,
+                    detail="Invalid storage reference.",
+                )
+
+            return ("storage", value)
+
+        # Legacy files stored locally on the backend.
+        local_path = Path(value).resolve()
+        allowed_root = Path(local_root).resolve()
+
+        try:
+            local_path.relative_to(allowed_root)
+        except ValueError:
+            raise HTTPException(
+                status_code=400,
+                detail="Local file is outside the permitted storage directory.",
+            )
+
+        if local_path == allowed_root:
+            raise HTTPException(
+                status_code=400,
+                detail="Invalid local file reference.",
+            )
+
+        return ("local", local_path)
+
+    # Validate all paths before deleting any files.
+    assets = [
+        resolve_asset(video.file_path, "videos", UPLOAD_DIR)
+    ]
+
+    assets.extend(
+        resolve_asset(
+            clip.file_path,
+            "clips",
+            BASE_DIR / "processed",
+        )
+        for clip in clips
+    )
+
+    # Delete files from their respective storage locations.
+    try:
+        for storage_type, target in assets:
+            if storage_type == "storage":
+                delete_file(target)
+            else:
+                target.unlink(missing_ok=True)
+
+    except Exception as exc:
+        logger.exception("Unable to delete project storage files")
+        raise HTTPException(
+            status_code=502,
+            detail="Unable to delete project files. Database records were preserved.",
+        ) from exc
+
+    # Delete associated database records.
+    try:
+        for clip in clips:
+            db.delete(clip)
+
+        db.delete(video)
+        db.commit()
+
+    except Exception as exc:
+        db.rollback()
+        logger.exception("Unable to delete project database records")
+        raise HTTPException(
+            status_code=500,
+            detail="Unable to delete project database records.",
+        ) from exc
+
+    return {
+        "success": True,
+        "message": "Project deleted successfully.",
+        "video_id": video_id,
+        "deleted_clips": len(clips),
+    }
+
 
 
 @app.get("/api/videos/{video_id}/stream")

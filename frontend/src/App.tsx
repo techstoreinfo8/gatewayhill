@@ -204,6 +204,8 @@ const [imageStudioJob, setImageStudioJob] = useState<ImageStudioJob | null>(null
   const [error, setError] = useState('')
   const [videos, setVideos] = useState<VideoRecord[]>([])
 const [loadingVideos, setLoadingVideos] = useState(true)
+const [deletingVideoId, setDeletingVideoId] = useState<string | null>(null)
+const [deleteError, setDeleteError] = useState('')
 const [selectedVideo, setSelectedVideo] = useState<VideoRecord | null>(null)
 const [clipStart, setClipStart] = useState(0)
 const [editorVideo, setEditorVideo] = useState<VideoRecord | null>(null)
@@ -315,6 +317,53 @@ const loadVideos = async () => {
     console.error('Video loading error:', err)
   } finally {
     setLoadingVideos(false)
+  }
+}
+
+const handleDeleteVideo = async (video: VideoRecord) => {
+  const confirmed = window.confirm(
+    `Delete "${video.original_filename}" and all its generated clips? This cannot be undone.`
+  )
+
+  if (!confirmed) return
+
+  setDeletingVideoId(video.id)
+  setDeleteError('')
+
+  try {
+    const response = await fetch(
+      `${API_URL}/api/videos/${video.id}`,
+      { method: 'DELETE' }
+    )
+
+    const result = await response.json().catch(() => null)
+
+    if (!response.ok) {
+      throw new Error(
+        result?.detail || 'Unable to delete project.'
+      )
+    }
+
+    setVideos((current) =>
+      current.filter((item) => item.id !== video.id)
+    )
+
+    if (selectedVideo?.id === video.id) {
+      setSelectedVideo(null)
+    }
+
+    if (editorVideo?.id === video.id) {
+      setEditorVideo(null)
+      setEditorExport(null)
+    }
+  } catch (err) {
+    setDeleteError(
+      err instanceof Error
+        ? err.message
+        : 'Unable to delete project.'
+    )
+  } finally {
+    setDeletingVideoId(null)
   }
 }
 
@@ -1420,8 +1469,10 @@ const handleDownloadSrt = async () => {
     </section>
   )}
 
-  {activePage === 'Dashboard' && (
+ {(activePage === 'Dashboard' || activePage === 'AI Video Clipper') && (
     <>
+        {activePage === 'Dashboard' && (
+        <>
       <section className="flex flex-col justify-between gap-5 md:flex-row md:items-center">
               <div>
                 <p className="text-sm text-violet-300">WELCOME TO GATEWAYHILL</p>
@@ -1666,6 +1717,140 @@ const handleDownloadSrt = async () => {
   </div>
 )}
             </section>
+            </>
+      )}
+
+            {activePage === 'AI Video Clipper' && (
+        <section className="space-y-6">
+          <div className="flex flex-col justify-between gap-4 sm:flex-row sm:items-center">
+            <div>
+              <p className="text-sm font-semibold uppercase tracking-wider text-violet-400">
+                GATEWAYHILL STUDIO
+              </p>
+              <h1 className="mt-2 text-3xl font-bold text-white">
+                AI Video Clipper
+              </h1>
+              <p className="mt-2 text-slate-400">
+                Upload a video, select your clip, and create short videos.
+              </p>
+            </div>
+
+            <button
+              onClick={loadVideos}
+              className="rounded-xl border border-white/10 px-5 py-3 text-sm font-semibold text-white hover:bg-white/5"
+            >
+              Refresh Videos
+            </button>
+          </div>
+
+          <section className="rounded-2xl border border-violet-500/20 bg-[#101624] p-6">
+            <input
+              ref={fileInputRef}
+              type="file"
+              accept=".mp4,.mov,video/mp4,video/quicktime"
+              className="hidden"
+              onChange={handleUpload}
+            />
+
+            <div className="flex flex-col items-start gap-4 sm:flex-row sm:items-center">
+              <div className="rounded-xl bg-violet-500/10 p-4 text-violet-300">
+                <Scissors size={28} />
+              </div>
+
+              <div className="flex-1">
+                <h2 className="text-lg font-semibold text-white">
+                  Upload your video
+                </h2>
+                <p className="mt-1 text-sm text-slate-400">
+                  MP4 and MOV formats supported.
+                </p>
+              </div>
+
+              <button
+                onClick={() => fileInputRef.current?.click()}
+                disabled={uploading}
+                className="flex items-center gap-2 rounded-xl bg-violet-600 px-5 py-3 text-sm font-semibold text-white hover:bg-violet-500 disabled:opacity-50"
+              >
+                {uploading ? (
+                  <Loader2 size={17} className="animate-spin" />
+                ) : (
+                  <Upload size={17} />
+                )}
+                {uploading ? 'Uploading...' : 'Upload Video'}
+              </button>
+            </div>
+
+            {error && (
+              <p className="mt-4 text-sm text-red-400">{error}</p>
+            )}
+          </section>
+
+          <section className="space-y-4">
+            <div>
+              <h2 className="text-xl font-bold text-white">
+                Your uploaded videos
+              </h2>
+              <p className="mt-1 text-sm text-slate-400">
+                Select a video to open the clipping workspace.
+              </p>
+            </div>
+{deleteError && (
+  <div className="rounded-xl border border-red-500/30 bg-red-500/10 p-4 text-sm text-red-300">
+    {deleteError}
+  </div>
+)}
+
+            {loadingVideos ? (
+              <div className="rounded-xl border border-white/10 bg-[#101624] p-8 text-center text-slate-400">
+                Loading videos...
+              </div>
+            ) : videos.length === 0 ? (
+              <div className="rounded-xl border border-dashed border-white/15 bg-[#101624] p-10 text-center">
+                <Video size={32} className="mx-auto text-slate-500" />
+                <p className="mt-3 font-semibold text-white">
+                  No videos uploaded yet
+                </p>
+                <p className="mt-2 text-sm text-slate-400">
+                  Upload your first video to start clipping.
+                </p>
+              </div>
+            ) : (
+              <div className="grid gap-4 md:grid-cols-2">
+                {videos.map((video) => (
+                  <div
+                    key={video.id}
+                    className="rounded-xl border border-white/10 bg-[#101624] p-5"
+                  >
+                    <h3 className="truncate font-semibold text-white">
+                      {video.original_filename}
+                    </h3>
+
+                    <div className="mt-3 flex flex-wrap gap-2 text-xs text-slate-400">
+                      <span>{video.duration_seconds ?? 'N/A'} seconds</span>
+                      <span>{video.resolution ?? 'N/A'}</span>
+                      <span>
+                        {(video.size_bytes / (1024 * 1024)).toFixed(2)} MB
+                      </span>
+                    </div>
+
+                    <button
+                      onClick={() => {
+                        setSelectedVideo(video)
+                        setClipStart(0)
+                        setClipEnd(video.duration_seconds ?? 0)
+                      }}
+                      className="mt-4 flex items-center gap-2 rounded-lg bg-violet-600 px-4 py-2 text-sm font-semibold text-white hover:bg-violet-500"
+                    >
+                      <Scissors size={16} />
+                      Open in Clipper
+                    </button>
+                  </div>
+                ))}
+              </div>
+            )}
+          </section>
+        </section>
+      )}
             {selectedVideo && (
   <section className="rounded-2xl border border-violet-500/20 bg-[#101624] p-6">
     <div className="mb-5 flex flex-col justify-between gap-3 sm:flex-row sm:items-center">
@@ -2040,6 +2225,144 @@ const handleDownloadSrt = async () => {
   )}
 
 
+{activePage === 'My Projects' && (
+  <section className="space-y-6">
+    <div className="flex flex-col justify-between gap-4 sm:flex-row sm:items-center">
+      <div>
+        <p className="text-sm font-semibold uppercase tracking-wider text-violet-400">
+          GATEWAYHILL STUDIO
+        </p>
+        <h1 className="mt-2 text-3xl font-bold text-white">
+          My Projects
+        </h1>
+        <p className="mt-2 text-slate-400">
+          Manage your uploaded videos and creative projects.
+        </p>
+      </div>
+
+      <button
+        onClick={loadVideos}
+        className="rounded-xl border border-white/10 px-5 py-3 text-sm font-semibold text-white hover:bg-white/5"
+      >
+        Refresh Projects
+      </button>
+    </div>
+
+    <div className="grid gap-4 md:grid-cols-2">
+      <div className="rounded-2xl border border-white/10 bg-[#101624] p-5">
+        <p className="text-sm text-slate-400">Total Projects</p>
+        <p className="mt-3 text-3xl font-bold text-white">
+          {videos.length}
+        </p>
+      </div>
+
+      <div className="rounded-2xl border border-white/10 bg-[#101624] p-5">
+        <p className="text-sm text-slate-400">Videos Uploaded</p>
+        <p className="mt-3 text-3xl font-bold text-white">
+          {videos.length}
+        </p>
+      </div>
+    </div>
+
+    {loadingVideos ? (
+      <div className="rounded-2xl border border-white/10 bg-[#101624] p-8 text-center text-slate-400">
+        Loading your projects...
+      </div>
+    ) : videos.length === 0 ? (
+      <div className="rounded-2xl border border-dashed border-white/15 bg-[#101624] p-12 text-center">
+        <FolderOpen size={36} className="mx-auto text-slate-400" />
+        <h2 className="mt-4 text-lg font-semibold text-white">
+          No projects yet
+        </h2>
+        <p className="mt-2 text-sm text-slate-400">
+          Upload your first video from the Dashboard to get started.
+        </p>
+        <button
+          onClick={() => setActivePage('Dashboard')}
+          className="mt-5 rounded-lg bg-violet-600 px-5 py-3 text-sm font-semibold text-white hover:bg-violet-500"
+        >
+          Go to Dashboard
+        </button>
+      </div>
+    ) : (
+      <div className="grid gap-4 md:grid-cols-2">
+        {videos.map((video) => (
+          <div
+            key={video.id}
+            className="rounded-2xl border border-white/10 bg-[#101624] p-5"
+          >
+            <div className="flex items-start justify-between gap-3">
+              <div className="flex min-w-0 items-center gap-3">
+                <div className="rounded-xl bg-violet-500/10 p-3 text-violet-300">
+                  <Video size={22} />
+                </div>
+                <div className="min-w-0">
+                  <h3 className="truncate font-semibold text-white">
+                    {video.original_filename}
+                  </h3>
+                  <p className="mt-1 text-xs text-slate-400">
+                    {(video.size_bytes / (1024 * 1024)).toFixed(2)} MB
+                  </p>
+                </div>
+              </div>
+
+              <span className="rounded-full bg-emerald-500/10 px-3 py-1 text-xs text-emerald-300">
+                {video.status}
+              </span>
+            </div>
+
+            <div className="mt-4 flex flex-wrap gap-2 text-xs text-slate-400">
+              {video.duration_seconds != null && (
+                <span>{video.duration_seconds}s</span>
+              )}
+              {video.resolution && (
+                <span>{video.resolution}</span>
+              )}
+              {video.video_codec && (
+                <span>{video.video_codec.toUpperCase()}</span>
+              )}
+            </div>
+
+            <p className="mt-4 text-xs text-slate-500">
+              Uploaded: {new Date(video.created_at).toLocaleString()}
+            </p>
+
+            <div className="mt-4 flex flex-wrap gap-2">
+              <button
+                onClick={() => {
+                  setSelectedVideo(video)
+                  setClipStart(0)
+                  setClipEnd(video.duration_seconds ?? 0)
+                  setActivePage('Dashboard')
+                }}
+                className="rounded-lg bg-violet-600 px-4 py-2 text-sm font-semibold text-white hover:bg-violet-500"
+              >
+                Open in Clipper
+              </button>
+
+              <button
+                onClick={() => {
+                  setEditorVideo(video)
+                  setEditorStart(0)
+                  setEditorEnd(video.duration_seconds ?? 0)
+                  setEditorPlayhead(0)
+                  setEditorExport(null)
+                  setEditorError('')
+                  setActivePage('Video Editor')
+                }}
+                className="rounded-lg border border-cyan-500/30 bg-cyan-500/10 px-4 py-2 text-sm font-semibold text-cyan-300 hover:bg-cyan-500/20"
+              >
+                Open in Editor
+              </button>
+
+            </div>
+          </div>
+        ))}
+      </div>
+    )}
+  </section>
+)}
+
 {activePage === 'Video Editor' && (
   <section className="space-y-6">
     <div>
@@ -2049,12 +2372,32 @@ const handleDownloadSrt = async () => {
       <h1 className="mt-2 text-3xl font-bold text-white">
         Video Editor
       </h1>
-      <p className="mt-2 text-slate-400">
+      
+      <p className="mt-2 text-sm text-slate-400">
         Preview, trim and export your uploaded video.
       </p>
     </div>
 
+    {editorVideo && (
+      <div className="flex flex-col items-end gap-3">
+        {deleteError && (
+          <p className="text-sm text-red-400">{deleteError}</p>
+        )}
+
+        <button
+          onClick={() => handleDeleteVideo(editorVideo)}
+          disabled={deletingVideoId === editorVideo.id}
+          className="flex items-center gap-2 rounded-xl border border-red-500/30 bg-red-500/10 px-5 py-3 text-sm font-semibold text-red-300 hover:bg-red-500/20 disabled:cursor-not-allowed disabled:opacity-50"
+        >
+          {deletingVideoId === editorVideo.id
+            ? 'Deleting...'
+            : 'Delete Project'}
+        </button>
+      </div>
+    )}
+
     {editorVideo ? (
+
       <>
         <div className="grid gap-6 lg:grid-cols-3">
           <div className="space-y-5 lg:col-span-2">
