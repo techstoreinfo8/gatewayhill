@@ -212,7 +212,12 @@ const [editorVideo, setEditorVideo] = useState<VideoRecord | null>(null)
 const [editorStart, setEditorStart] = useState(0)
 const [editorEnd, setEditorEnd] = useState(0)
 const [editorPlayhead, setEditorPlayhead] = useState(0)
+const [editorCutStart, setEditorCutStart] = useState<number | null>(null)
+const [editorCutEnd, setEditorCutEnd] = useState<number | null>(null)
 const [editorThumbnails, setEditorThumbnails] = useState<string[]>([])
+const [editorWaveform, setEditorWaveform] = useState<number[]>([])
+const [waveformLoading, setWaveformLoading] = useState(false)
+
 const [timelineDrag, setTimelineDrag] = useState<
   'start' | 'end' | 'playhead' | null
 >(null)
@@ -286,6 +291,83 @@ video.onerror = () => {
     video.load()
   }
 }, [editorVideo?.id])
+
+
+useEffect(() => {
+  if (!editorVideo) {
+    setEditorWaveform([])
+    setWaveformLoading(false)
+    return
+  }
+
+  let cancelled = false
+  const controller = new AbortController()
+
+  const generateWaveform = async () => {
+    setEditorWaveform([])
+    setWaveformLoading(true)
+
+    try {
+      const response = await fetch(
+        `${API_URL}/api/videos/${editorVideo.id}/audio`,
+        { signal: controller.signal }
+      )
+
+      if (!response.ok) {
+        throw new Error('Unable to load audio')
+      }
+
+      const audioBlob = await response.blob()
+      const audioContext = new AudioContext()
+
+      try {
+        const audioData = await audioContext.decodeAudioData(
+          await audioBlob.arrayBuffer()
+        )
+
+        const channel = audioData.getChannelData(0)
+        const barCount = 120
+        const samplesPerBar = Math.floor(channel.length / barCount)
+        const peaks: number[] = []
+
+        for (let i = 0; i < barCount; i++) {
+          const start = i * samplesPerBar
+          const end = Math.min(start + samplesPerBar, channel.length)
+          let peak = 0
+
+          for (let j = start; j < end; j++) {
+            peak = Math.max(peak, Math.abs(channel[j]))
+          }
+
+          peaks.push(peak)
+        }
+
+        if (!cancelled) {
+          setEditorWaveform(peaks)
+        }
+      } finally {
+        await audioContext.close()
+      }
+    } catch (error) {
+      if (!cancelled) {
+        console.error('Audio waveform generation failed:', error)
+      }
+    } finally {
+      if (!cancelled) {
+        setWaveformLoading(false)
+      }
+    }
+  }
+
+  generateWaveform()
+
+  return () => {
+    cancelled = true
+    controller.abort()
+  }
+}, [editorVideo?.id])
+
+
 const [editorGenerating, setEditorGenerating] = useState(false)
 const [editorError, setEditorError] = useState('')
 const [editorExport, setEditorExport] = useState<ClipRecord | null>(null)
@@ -303,6 +385,7 @@ const [trackingSubject, setTrackingSubject] = useState(false)
 const [trackedVideo, setTrackedVideo] = useState<TrackedVideo | null>(null)
 const [subjectTrackingError, setSubjectTrackingError] = useState('')
 
+
 const loadVideos = async () => {
   try {
     const response = await fetch(`${API_URL}/api/videos`)
@@ -319,6 +402,7 @@ const loadVideos = async () => {
     setLoadingVideos(false)
   }
 }
+
 
 const handleDeleteVideo = async (video: VideoRecord) => {
   const confirmed = window.confirm(
@@ -739,10 +823,16 @@ const handleEditorExport = async () => {
         'Content-Type': 'application/json',
       },
       body: JSON.stringify({
-        video_id: editorVideo.id,
-        start_seconds: editorStart,
-        end_seconds: editorEnd,
-      }),
+  video_id: editorVideo.id,
+  start_seconds: editorStart,
+  end_seconds: editorEnd,
+  ...(editorCutStart !== null && editorCutEnd !== null
+    ? {
+        remove_start_seconds: editorCutStart,
+        remove_end_seconds: editorCutEnd,
+      }
+    : {}),
+    }),
     })
 
     const result = await response.json()
@@ -1484,9 +1574,13 @@ const handleDownloadSrt = async () => {
                 </p>
               </div>
 
-              <button className="flex items-center justify-center gap-2 rounded-xl bg-violet-600 px-5 py-3 text-sm font-semibold shadow-lg shadow-violet-900/30 hover:bg-violet-500">
-                <Plus size={18} /> New project
-              </button>
+              <button
+  type="button"
+  onClick={() => setActivePage('AI Video Clipper')}
+  className="flex items-center justify-center gap-2 rounded-xl bg-violet-600 px-5 py-3 text-sm font-semibold shadow-lg shadow-violet-900/30 hover:bg-violet-500"
+>
+  <Plus size={18} /> New project
+</button>
             </section>
 
             <section className="grid gap-4 md:grid-cols-3">
@@ -1596,16 +1690,23 @@ const handleDownloadSrt = async () => {
                   Start with a simple idea and explore creative AI tools.
                 </p>
 
-                <div className="mt-6 space-y-3">
-                  <div className="flex items-center gap-3 rounded-xl bg-white/5 p-3">
-                    <Video size={19} className="text-violet-300" />
-                    <span className="text-sm">Video creation</span>
-                  </div>
-                  <div className="flex items-center gap-3 rounded-xl bg-white/5 p-3">
-                    <Image size={19} className="text-violet-300" />
-                    <span className="text-sm">Image generation</span>
-                  </div>
-                </div>
+                <button
+  type="button"
+  onClick={() => setActivePage('Text-to-Video')}
+  className="flex w-full items-center gap-3 rounded-xl bg-white/5 p-3 text-left transition hover:bg-violet-500/10"
+>
+  <Video size={19} className="text-violet-300" />
+  <span className="text-sm">Video creation</span>
+</button>
+
+<button
+  type="button"
+  onClick={() => setActivePage('AI Image Studio')}
+  className="flex w-full items-center gap-3 rounded-xl bg-white/5 p-3 text-left transition hover:bg-violet-500/10"
+>
+  <Image size={19} className="text-violet-300" />
+  <span className="text-sm">Image generation</span>
+</button>
               </div>
             </section>
 
@@ -1702,6 +1803,8 @@ const handleDownloadSrt = async () => {
   setEditorStart(0)
   setEditorEnd(video.duration_seconds ?? 0)
   setEditorPlayhead(0)
+  setEditorCutStart(null)
+  setEditorCutEnd(null)
   setEditorExport(null)
   setEditorError('')
   setActivePage('Video Editor')
@@ -1736,11 +1839,12 @@ const handleDownloadSrt = async () => {
             </div>
 
             <button
-              onClick={loadVideos}
-              className="rounded-xl border border-white/10 px-5 py-3 text-sm font-semibold text-white hover:bg-white/5"
-            >
-              Refresh Videos
-            </button>
+  type="button"
+  onClick={loadVideos}
+  className="rounded-xl border border-white/10 px-5 py-3 text-sm font-semibold text-white hover:bg-white/5"
+>
+  Refresh Videos
+</button>
           </div>
 
           <section className="rounded-2xl border border-violet-500/20 bg-[#101624] p-6">
@@ -2240,12 +2344,13 @@ const handleDownloadSrt = async () => {
         </p>
       </div>
 
-      <button
-        onClick={loadVideos}
-        className="rounded-xl border border-white/10 px-5 py-3 text-sm font-semibold text-white hover:bg-white/5"
-      >
-        Refresh Projects
-      </button>
+     <button
+  type="button"
+  onClick={loadVideos}
+  className="rounded-xl border border-white/10 px-5 py-3 text-sm font-semibold text-white hover:bg-white/5"
+>
+  Refresh Projects
+</button>
     </div>
 
     <div className="grid gap-4 md:grid-cols-2">
@@ -2545,6 +2650,36 @@ const handleDownloadSrt = async () => {
           />
         </div>
 
+        {/* Audio waveform */}
+        <div className="relative mt-3 h-14 overflow-hidden rounded-lg border border-violet-500/20 bg-violet-950/20">
+          {waveformLoading ? (
+            <div className="flex h-full items-center justify-center text-xs text-violet-300">
+              Generating audio waveform...
+            </div>
+          ) : editorWaveform.length > 0 ? (
+            <div className="flex h-full items-center justify-around gap-px px-1">
+              {editorWaveform.map((peak, index) => (
+                <div
+                  key={index}
+                  className="flex-1 rounded-full bg-violet-400"
+                  style={{
+                    height: `${Math.max(5, peak * 100)}%`,
+                    opacity:
+                      index / editorWaveform.length <= playheadPercent / 100
+                        ? 1
+                        : 0.55,
+                  }}
+                />
+              ))}
+            </div>
+          ) : (
+            <div className="flex h-full items-center justify-center text-xs text-slate-500">
+              No audio waveform available
+            </div>
+          )}
+        </div>
+
+
         <div className="mt-2 flex flex-wrap justify-between gap-3 text-xs">
           <span className="text-cyan-300">
             Start: {editorStart.toFixed(1)}s
@@ -2566,6 +2701,32 @@ const handleDownloadSrt = async () => {
       </>
     )
   })()}
+</div>
+
+{/* Audio waveform */}
+<div className="relative mt-3 h-14 overflow-hidden rounded-lg border border-violet-500/20 bg-violet-950/20">
+  {waveformLoading ? (
+    <div className="flex h-full items-center justify-center text-xs text-violet-300">
+      Generating audio waveform...
+    </div>
+  ) : editorWaveform.length > 0 ? (
+    <div className="flex h-full items-center justify-around gap-px px-1">
+      {editorWaveform.map((peak, index) => (
+        <div
+          key={index}
+          className="flex-1 rounded-full bg-violet-400"
+          style={{
+            height: `${Math.max(5, peak * 100)}%`,
+            opacity: 0.7,
+          }}
+        />
+      ))}
+    </div>
+  ) : (
+    <div className="flex h-full items-center justify-center text-xs text-slate-500">
+      No audio waveform available
+    </div>
+  )}
 </div>
 
 
@@ -2608,6 +2769,75 @@ const handleDownloadSrt = async () => {
                   />
                 </label>
               </div>
+              <div className="mt-5 rounded-xl border border-violet-400/20 bg-violet-500/5 p-4">
+  <h3 className="font-semibold text-white">Remove unwanted section</h3>
+
+  <p className="mt-1 text-sm text-slate-400">
+    Move the playhead to mark the beginning and end of the section you want to remove.
+  </p>
+
+  <div className="mt-3 flex flex-wrap gap-3">
+    <button
+      onClick={() => {
+        if (editorPlayhead < editorStart || editorPlayhead >= editorEnd) {
+          setEditorError('Move the playhead inside the selected video range.')
+          return
+        }
+        setEditorCutStart(editorPlayhead)
+        setEditorCutEnd(null)
+        setEditorError('')
+      }}
+      className="rounded-lg bg-violet-600 px-4 py-2 text-sm font-semibold text-white hover:bg-violet-500"
+    >
+      Mark Cut Start
+    </button>
+
+    <button
+      onClick={() => {
+        if (editorCutStart === null) {
+          setEditorError('Mark the cut start first.')
+          return
+        }
+        if (editorPlayhead <= editorCutStart || editorPlayhead > editorEnd) {
+          setEditorError('Cut end must be after cut start and inside the selected range.')
+          return
+        }
+        setEditorCutEnd(editorPlayhead)
+        setEditorError('')
+      }}
+      disabled={editorCutStart === null}
+      className="rounded-lg bg-violet-600 px-4 py-2 text-sm font-semibold text-white hover:bg-violet-500 disabled:cursor-not-allowed disabled:opacity-50"
+    >
+      Mark Cut End
+    </button>
+
+    <button
+      onClick={() => {
+        setEditorCutStart(null)
+        setEditorCutEnd(null)
+        setEditorError('')
+      }}
+      disabled={editorCutStart === null && editorCutEnd === null}
+      className="rounded-lg border border-white/10 px-4 py-2 text-sm text-slate-300 hover:bg-white/10 disabled:cursor-not-allowed disabled:opacity-50"
+    >
+      Clear Cut
+    </button>
+  </div>
+
+  {editorCutStart !== null && (
+    <div className="mt-3 text-sm text-slate-300">
+      <p>Cut start: {editorCutStart.toFixed(1)}s</p>
+      <p>
+        Cut end: {editorCutEnd !== null ? `${editorCutEnd.toFixed(1)}s` : 'Not marked yet'}
+      </p>
+      {editorCutEnd !== null && (
+        <p className="mt-1 font-semibold text-violet-300">
+          Removing {(editorCutEnd - editorCutStart).toFixed(1)} seconds
+        </p>
+      )}
+    </div>
+  )}
+</div>
 
               <div className="mt-5 rounded-xl bg-cyan-500/10 p-4">
                 <p className="text-sm text-slate-400">Selected duration</p>
@@ -2618,7 +2848,16 @@ const handleDownloadSrt = async () => {
 
               <button
                 onClick={handleEditorExport}
-                disabled={editorGenerating || editorEnd <= editorStart}
+                disabled={
+  editorGenerating ||
+  editorEnd <= editorStart ||
+  (editorCutStart !== null &&
+    (editorCutEnd === null ||
+      editorCutEnd <= editorCutStart ||
+      editorCutStart < editorStart ||
+      editorCutEnd > editorEnd)) ||
+  (editorCutStart === null && editorCutEnd !== null)
+}
                 className="mt-5 flex items-center gap-2 rounded-xl bg-cyan-600 px-5 py-3 text-sm font-semibold text-white hover:bg-cyan-500 disabled:cursor-not-allowed disabled:opacity-50"
               >
                 {editorGenerating ? (

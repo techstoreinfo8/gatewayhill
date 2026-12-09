@@ -65,11 +65,13 @@ def create_clip(
             download_file(video.file_path, source_path)
 
             result = create_video_clip(
-                input_path=str(source_path),
-                output_path=str(output_path),
-                start_seconds=request.start_seconds,
-                end_seconds=request.end_seconds,
-            )
+    input_path=str(source_path),
+    output_path=str(output_path),
+    start_seconds=request.start_seconds,
+    end_seconds=request.end_seconds,
+    remove_start_seconds=request.remove_start_seconds,
+    remove_end_seconds=request.remove_end_seconds,
+)
 
             upload_file(
                 str(output_path),

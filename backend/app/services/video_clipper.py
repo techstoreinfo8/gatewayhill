@@ -1,3 +1,4 @@
+
 import subprocess
 from pathlib import Path
 
@@ -7,6 +8,8 @@ def create_video_clip(
     output_path: str,
     start_seconds: float,
     end_seconds: float,
+    remove_start_seconds: float | None = None,
+    remove_end_seconds: float | None = None,
 ) -> dict:
     source = Path(input_path).resolve()
     destination = Path(output_path).resolve()
@@ -20,25 +23,73 @@ def create_video_clip(
     if end_seconds <= start_seconds:
         raise ValueError("End time must be greater than start time.")
 
-    duration = end_seconds - start_seconds
-
     destination.parent.mkdir(parents=True, exist_ok=True)
 
-    command = [
-        "ffmpeg",
-        "-y",
-        "-ss", str(start_seconds),
-        "-i", str(source),
-        "-t", str(duration),
-        "-map", "0:v:0",
-        "-map", "0:a?",
-        "-c:v", "libx264",
-        "-preset", "veryfast",
-        "-crf", "23",
-        "-c:a", "aac",
-        "-movflags", "+faststart",
-        str(destination),
-    ]
+    if remove_start_seconds is None and remove_end_seconds is None:
+        segments = [(start_seconds, end_seconds)]
+    elif remove_start_seconds is None or remove_end_seconds is None:
+        raise ValueError("Both removal times must be provided.")
+    else:
+        if not (
+            start_seconds <= remove_start_seconds
+            < remove_end_seconds <= end_seconds
+        ):
+            raise ValueError("Invalid removal range.")
+
+        segments = []
+
+        if remove_start_seconds > start_seconds:
+            segments.append((start_seconds, remove_start_seconds))
+
+        if remove_end_seconds < end_seconds:
+            segments.append((remove_end_seconds, end_seconds))
+
+        if not segments:
+            raise ValueError("Removal would leave no video.")
+
+    duration = sum(end - start for start, end in segments)
+
+    if len(segments) == 1:
+        start, end = segments[0]
+        command = [
+            "ffmpeg", "-y",
+            "-ss", str(start),
+            "-i", str(source),
+            "-t", str(end - start),
+            "-map", "0:v:0",
+            "-map", "0:a?",
+            "-c:v", "libx264",
+            "-preset", "veryfast",
+            "-crf", "23",
+            "-c:a", "aac",
+            "-movflags", "+faststart",
+            str(destination),
+        ]
+    else:
+        command = [
+            "ffmpeg", "-y",
+            "-i", str(source),
+            "-filter_complex",
+            (
+                f"[0:v]trim=start={segments[0][0]}:end={segments[0][1]},"
+                "setpts=PTS-STARTPTS[v0];"
+                f"[0:a]atrim=start={segments[0][0]}:end={segments[0][1]},"
+                "asetpts=PTS-STARTPTS[a0];"
+                f"[0:v]trim=start={segments[1][0]}:end={segments[1][1]},"
+                "setpts=PTS-STARTPTS[v1];"
+                f"[0:a]atrim=start={segments[1][0]}:end={segments[1][1]},"
+                "asetpts=PTS-STARTPTS[a1];"
+                "[v0][a0][v1][a1]concat=n=2:v=1:a=1[outv][outa]"
+            ),
+            "-map", "[outv]",
+            "-map", "[outa]",
+            "-c:v", "libx264",
+            "-preset", "veryfast",
+            "-crf", "23",
+            "-c:a", "aac",
+            "-movflags", "+faststart",
+            str(destination),
+        ]
 
     try:
         subprocess.run(
