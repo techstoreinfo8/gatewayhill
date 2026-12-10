@@ -2,6 +2,8 @@
 import { useEffect, useRef, useState } from 'react'
 
 import {
+  Menu,
+  X,
   LayoutDashboard,
   Video,
   Image,
@@ -20,7 +22,7 @@ import {
   CheckCircle2,
   AlertCircle,
   Loader2,
-  
+
 } 
 
 from 'lucide-react'
@@ -173,6 +175,7 @@ type UploadedVideo = {
 
 function App() {
   const [activePage, setActivePage] = useState('Dashboard')
+  const [mobileMenuOpen, setMobileMenuOpen] = useState(false)
   const [voiceoverText, setVoiceoverText] = useState('')
   const [voiceoverVoice, setVoiceoverVoice] = useState('lessac')
   const [voiceoverSpeed, setVoiceoverSpeed] = useState(0)
@@ -1015,27 +1018,73 @@ const handleDownloadSrt = async () => {
         </aside>
 
         <main className="min-w-0 flex-1">
-          <header className="flex h-20 items-center justify-between border-b border-white/10 px-5 md:px-10">
-            <div>
-              <h2 className="text-xl font-bold">{activePage}</h2>
-              <p className="hidden text-xs text-slate-400 sm:block">
-                Your creative workspace
-              </p>
-            </div>
 
-            <div className="flex items-center gap-4">
-              <button className="text-slate-400 hover:text-white">
-                <Bell size={20} />
-              </button>
-              <div className="flex items-center gap-2">
-                <div className="flex h-9 w-9 items-center justify-center rounded-full bg-violet-600 font-bold">
-                  G
-                </div>
-                <span className="hidden text-sm sm:block">Creator</span>
-                <ChevronDown size={15} className="text-slate-400" />
-              </div>
-            </div>
-          </header>
+<header className="relative flex h-20 items-center justify-between border-b border-white/10 px-5 md:px-10">
+  <div className="flex min-w-0 items-center">
+    <button
+      type="button"
+      onClick={() => setMobileMenuOpen(!mobileMenuOpen)}
+      className="mr-3 rounded-lg p-2 text-slate-300 hover:bg-white/10 md:hidden"
+      aria-label={mobileMenuOpen ? 'Close navigation menu' : 'Open navigation menu'}
+      aria-expanded={mobileMenuOpen}
+    >
+      {mobileMenuOpen ? <X size={22} /> : <Menu size={22} />}
+    </button>
+
+    <div>
+      <h2 className="text-xl font-bold">{activePage}</h2>
+      <p className="hidden text-xs text-slate-400 sm:block">
+        Your creative workspace
+      </p>
+    </div>
+  </div>
+
+  <div className="flex items-center gap-4">
+    <button className="text-slate-400 hover:text-white">
+      <Bell size={20} />
+    </button>
+    <div className="flex items-center gap-2">
+      <div className="flex h-9 w-9 items-center justify-center rounded-full bg-violet-600 font-bold">
+        G
+      </div>
+      <span className="hidden text-sm sm:block">Creator</span>
+      <ChevronDown size={15} className="text-slate-400" />
+    </div>
+  </div>
+
+  {mobileMenuOpen && (
+    <div className="absolute left-0 right-0 top-full z-50 border-b border-white/10 bg-[#0c101c] p-4 shadow-xl md:hidden">
+      <p className="mb-3 px-3 text-xs font-semibold uppercase tracking-widest text-slate-500">
+        Workspace
+      </p>
+
+      <nav className="space-y-2">
+        {navigation.map((item) => {
+          const Icon = item.icon
+          return (
+            <button
+              key={item.label}
+              type="button"
+              onClick={() => {
+                setActivePage(item.label)
+                setMobileMenuOpen(false)
+              }}
+              className={`flex w-full items-center gap-3 rounded-xl px-4 py-3 text-sm transition ${
+                activePage === item.label
+                  ? 'bg-violet-600/20 text-violet-300'
+                  : 'text-slate-400 hover:bg-white/5 hover:text-white'
+              }`}
+            >
+              <Icon size={18} />
+              {item.label}
+            </button>
+          )
+        })}
+      </nav>
+    </div>
+  )}
+</header>
+
 
           <div className="mx-auto max-w-7xl space-y-9 p-5 md:p-10">
 
@@ -1396,7 +1445,7 @@ const handleDownloadSrt = async () => {
             />
 
             <p className="mt-3 text-sm text-slate-400">
-              Resolution: {imageStudioJob.width} × {imageStudioJob.height}
+              Resolution: {imageStudioJob.width} Ã— {imageStudioJob.height}
             </p>
 
             <a
@@ -2001,7 +2050,7 @@ const handleDownloadSrt = async () => {
       Convert to Vertical Video (9:16)
     </h3>
     <p className="mt-1 text-sm text-slate-400">
-      Create a 1080 × 1920 vertical video for Instagram Reels,
+      Create a 1080 Ã— 1920 vertical video for Instagram Reels,
       YouTube Shorts and TikTok.
     </p>
   </div>
@@ -2477,7 +2526,7 @@ const handleDownloadSrt = async () => {
       <h1 className="mt-2 text-3xl font-bold text-white">
         Video Editor
       </h1>
-      
+
       <p className="mt-2 text-sm text-slate-400">
         Preview, trim and export your uploaded video.
       </p>
@@ -2521,7 +2570,7 @@ const handleDownloadSrt = async () => {
             </div>
 
             <div className="rounded-2xl border border-white/10 bg-[#101624] p-5">
-              <h2 className="font-semibold text-white">Timeline — Trim</h2>
+              <h2 className="font-semibold text-white">Timeline â€” Trim</h2>
               <p className="mt-1 text-sm text-slate-400">
                 Set the start and end points for your export.
               </p>
