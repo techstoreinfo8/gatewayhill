@@ -1,12 +1,19 @@
+import time
 import logging
 logger = logging.getLogger(__name__)
 import os
+import shutil
+import subprocess
+import tempfile
+
+from starlette.background import BackgroundTask
 from app.services.video_metadata import extract_video_metadata
 from pathlib import Path
 
 from uuid import uuid4
 from app.services.storage import (
     upload_file,
+    download_file,
     create_presigned_url,
     delete_file,
 )
@@ -116,6 +123,8 @@ async def upload_video(
     destination = UPLOAD_DIR / saved_filename
     total_size = 0
     uploaded_to_storage = False
+    upload_started = time.perf_counter()
+    disk_started = time.perf_counter()
 
     try:
         with destination.open("wb") as output:
@@ -128,10 +137,23 @@ async def upload_video(
                         detail="Video exceeds the 500 MB upload limit.",
                     )
 
+
                 output.write(chunk)
 
+        logger.info(
+            "UPLOAD TIMING | local disk write: %.2f seconds",
+            time.perf_counter() - disk_started,
+        )
+
+        metadata_started = time.perf_counter()
         metadata = extract_video_metadata(str(destination))
 
+        logger.info(
+            "UPLOAD TIMING | metadata extraction: %.2f seconds",
+            time.perf_counter() - metadata_started,
+        )
+
+        storage_started = time.perf_counter()
         upload_file(
             str(destination),
             object_key,
@@ -140,7 +162,14 @@ async def upload_video(
                 else "video/quicktime"
             ),
         )
+
+        logger.info(
+            "UPLOAD TIMING | Supabase transfer: %.2f seconds",
+            time.perf_counter() - storage_started,
+        )
+
         uploaded_to_storage = True
+
 
         video = Video(
             id=video_id,
@@ -162,6 +191,12 @@ async def upload_video(
         db.add(video)
         db.commit()
         db.refresh(video)
+
+        logger.info(
+            "UPLOAD TIMING | total: %.2f seconds | size: %.2f MB",
+            time.perf_counter() - upload_started,
+            total_size / (1024 * 1024),
+        )
 
     except HTTPException:
         db.rollback()
@@ -382,6 +417,128 @@ def stream_video(
             detail="Unable to generate video streaming link.",
         ) from exc
 
+
+@app.get("/api/videos/{video_id}/audio")
+def get_video_audio(
+    video_id: str,
+    db: Session = Depends(get_db),
+):
+    video = db.get(Video, video_id)
+
+    if not video:
+        raise HTTPException(
+            status_code=404,
+            detail="Video not found.",
+        )
+
+    if not video.file_path.startswith("videos/"):
+        raise HTTPException(
+            status_code=400,
+            detail="Video storage reference is invalid.",
+        )
+
+    temp_dir = tempfile.mkdtemp(
+        prefix="gatewayhill-audio-"
+    )
+
+    input_path = Path(temp_dir) / "input_video"
+    output_path = Path(temp_dir) / "audio.wav"
+
+    try:
+        # Download original video from Supabase
+        download_file(
+            video.file_path,
+            input_path,
+        )
+        probe = subprocess.run(
+            [
+                "ffprobe",
+                "-v", "error",
+                "-show_entries", "stream=codec_type,codec_name",
+                "-of", "json",
+                str(input_path),
+            ],
+            capture_output=True,
+            text=True,
+            timeout=30,
+            check=True,
+        )
+
+        logger.info(
+            "Downloaded video streams: %s",
+            probe.stdout,
+        )
+
+        import json
+
+        streams = json.loads(probe.stdout or "{}").get("streams", [])
+
+        has_audio = any(
+            stream.get("codec_type") == "audio"
+            for stream in streams
+        )
+
+        if not has_audio:
+            raise HTTPException(
+                status_code=400,
+                detail="This video does not contain an audio track.",
+            )
+        # Extract lightweight mono WAV audio
+        subprocess.run(
+            [
+                "ffmpeg",
+                "-y",
+                "-i", str(input_path),
+                "-vn",
+                "-ac", "1",
+                "-ar", "16000",
+                "-c:a", "pcm_s16le",
+                str(output_path),
+            ],
+            check=True,
+            stdout=subprocess.DEVNULL,
+            stderr=subprocess.PIPE,
+            text=True,
+            timeout=300,
+        )
+
+        if not output_path.exists():
+            raise RuntimeError("Audio extraction failed.")
+
+        return FileResponse(
+            path=output_path,
+            media_type="audio/wav",
+            filename="audio.wav",
+            background=BackgroundTask(
+                shutil.rmtree,
+                temp_dir,
+                ignore_errors=True,
+            ),
+        )
+
+    except Exception as exc:
+        shutil.rmtree(
+            temp_dir,
+            ignore_errors=True,
+        )
+        if isinstance(exc, HTTPException):
+            raise
+
+        if isinstance(exc, subprocess.CalledProcessError):
+            logger.error(
+                "FFmpeg error details: %s",
+                exc.stderr,
+            )
+
+        logger.exception(
+            "Audio extraction failed for video %s",
+            video_id,
+        )
+
+        raise HTTPException(
+            status_code=500,
+            detail="Unable to extract video audio.",
+        ) from exc
 
 from app.api.routes.voiceover import router as voiceover_router
 
