@@ -55,6 +55,21 @@ def create_video_clip(
             raise ValueError("Removal would leave no video.")
 
     duration = sum(end - start for start, end in segments)
+    audio_check = subprocess.run(
+        [
+            "ffprobe",
+            "-v", "error",
+            "-select_streams", "a:0",
+            "-show_entries", "stream=index",
+            "-of", "csv=p=0",
+            str(source),
+        ],
+        capture_output=True,
+        text=True,
+        check=True,
+    )
+
+    has_audio = bool(audio_check.stdout.strip())
 
     if len(segments) == 1:
         start, end = segments[0]
@@ -75,7 +90,8 @@ def create_video_clip(
 
         command.extend([
             "-c:v", "libx264",
-            "-preset", "veryfast",
+            "-preset", "ultrafast",
+            "-threads", "1",
             "-crf", "23",
             "-c:a", "aac",
             "-movflags", "+faststart",
@@ -86,14 +102,22 @@ def create_video_clip(
         filter_graph = (
             f"[0:v]trim=start={segments[0][0]}:end={segments[0][1]},"
             "setpts=PTS-STARTPTS[v0];"
-            f"[0:a]atrim=start={segments[0][0]}:end={segments[0][1]},"
-            "asetpts=PTS-STARTPTS[a0];"
             f"[0:v]trim=start={segments[1][0]}:end={segments[1][1]},"
             "setpts=PTS-STARTPTS[v1];"
-            f"[0:a]atrim=start={segments[1][0]}:end={segments[1][1]},"
-            "asetpts=PTS-STARTPTS[a1];"
-            "[v0][a0][v1][a1]concat=n=2:v=1:a=1[outv][outa]"
         )
+
+        if has_audio:
+            filter_graph += (
+                f"[0:a]atrim=start={segments[0][0]}:end={segments[0][1]},"
+                "asetpts=PTS-STARTPTS[a0];"
+                f"[0:a]atrim=start={segments[1][0]}:end={segments[1][1]},"
+                "asetpts=PTS-STARTPTS[a1];"
+                "[v0][a0][v1][a1]concat=n=2:v=1:a=1[outv][outa]"
+            )
+        else:
+            filter_graph += (
+                "[v0][v1]concat=n=2:v=1:a=0[outv]"
+            )
 
         video_output = "[outv]"
 
@@ -104,18 +128,27 @@ def create_video_clip(
             video_output = "[captioned]"
 
         command = [
-            "ffmpeg", "-y",
+            "ffmpeg",
+            "-filter_threads", "1",
+            "-filter_complex_threads", "1",
+            "-y",
             "-i", str(source),
             "-filter_complex", filter_graph,
             "-map", video_output,
-            "-map", "[outa]",
+        ]
+
+        if has_audio:
+            command.extend(["-map", "[outa]"])
+
+        command.extend([
             "-c:v", "libx264",
-            "-preset", "veryfast",
+            "-preset", "ultrafast",
+            "-threads", "1",
             "-crf", "23",
             "-c:a", "aac",
             "-movflags", "+faststart",
             str(destination),
-        ]
+        ])
 
     try:
         subprocess.run(
