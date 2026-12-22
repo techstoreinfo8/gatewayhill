@@ -29,6 +29,7 @@ from app.api.routes.clips import router as clips_router
 from app.api.routes.captions import router as captions_router
 from app.api.routes.reframe import router as reframe_router
 from app.api.routes.ai_assistant import router as ai_assistant_router
+from app.api.routes.slideshow import router as slideshow_router
 
 app = FastAPI(
     title="GatewayHill AI Studio API",
@@ -40,6 +41,7 @@ app.include_router(clips_router)
 app.include_router(captions_router)
 app.include_router(reframe_router)
 app.include_router(ai_assistant_router)
+app.include_router(slideshow_router)
 
 FRONTEND_URL = os.getenv("FRONTEND_URL", "")
 
@@ -546,6 +548,10 @@ app.include_router(voiceover_router)
 
 from app.api.routes.text_to_video import router as text_to_video_router
 from app.api.routes.image_studio import router as image_studio_router
+from app.api.routes.background_remover import router as background_remover_router
 
 app.include_router(text_to_video_router)
 app.include_router(image_studio_router)
+app.include_router(background_remover_router)
+from app.api.routes.autocut import router as autocut_router
+app.include_router(autocut_router)

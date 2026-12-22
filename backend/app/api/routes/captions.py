@@ -58,6 +58,7 @@ def create_captions(
         temp_dir, video_path = get_video_from_storage(video)
 
         result = generate_captions(str(video_path))
+        print("CAPTIONS GENERATED:", result["total_segments"])
 
         return {
             "success": True,
@@ -102,6 +103,7 @@ def download_srt(
         temp_dir, video_path = get_video_from_storage(video)
 
         result = generate_captions(str(video_path))
+        print("CAPTIONS GENERATED:", result["total_segments"])
         srt_content = format_srt(result["captions"])
 
         if not srt_content.strip():

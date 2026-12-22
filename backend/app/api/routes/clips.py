@@ -1,4 +1,4 @@
-
+import logging
 import tempfile
 from pathlib import Path
 from uuid import uuid4
@@ -11,6 +11,11 @@ from app.core.database import get_db
 from app.models import Video, Clip
 from app.schemas.clip import ClipCreateRequest
 from app.services.video_clipper import create_video_clip
+from app.services.animated_caption_service import (
+    create_ass_subtitles,
+    check_ass_support,
+)
+from app.services.video_metadata import extract_video_metadata
 from app.services.storage import (
     download_file,
     upload_file,
@@ -18,7 +23,7 @@ from app.services.storage import (
     delete_file,
 )
 
-
+logger = logging.getLogger(__name__)
 router = APIRouter(
     prefix="/api/clips",
     tags=["Video Clips"],
@@ -64,14 +69,54 @@ def create_clip(
 
             download_file(video.file_path, source_path)
 
+            subtitle_path = None
+
+            if request.captions or request.text_overlays:
+                if not check_ass_support():
+                    raise HTTPException(
+                        status_code=503,
+                        detail="Animated captions are unavailable in this FFmpeg build.",
+                    )
+
+                metadata = extract_video_metadata(str(source_path))
+
+                if not metadata.get("width") or not metadata.get("height"):
+                    raise HTTPException(
+                        status_code=400,
+                        detail="Unable to determine original video dimensions.",
+                    )
+
+                subtitle_path = temp_path / "captions.ass"
+
+                create_ass_subtitles(                                
+                    captions=[
+                        caption.model_dump()
+                        for caption in (request.captions or [])
+                    ],
+                    output_path=str(subtitle_path),
+                    video_width=metadata["width"],
+                    video_height=metadata["height"],
+                    start_seconds=request.start_seconds,
+                    end_seconds=request.end_seconds,
+                    remove_start_seconds=request.remove_start_seconds,
+                    remove_end_seconds=request.remove_end_seconds,
+                    font_size=request.caption_font_size,
+                    caption_color=request.caption_color,
+                    text_overlays=[
+                        overlay.model_dump()
+                        for overlay in request.text_overlays
+                    ],
+                )
+
             result = create_video_clip(
-    input_path=str(source_path),
-    output_path=str(output_path),
-    start_seconds=request.start_seconds,
-    end_seconds=request.end_seconds,
-    remove_start_seconds=request.remove_start_seconds,
-    remove_end_seconds=request.remove_end_seconds,
-)
+                input_path=str(source_path),
+                output_path=str(output_path),
+                start_seconds=request.start_seconds,
+                end_seconds=request.end_seconds,
+                remove_start_seconds=request.remove_start_seconds,
+                remove_end_seconds=request.remove_end_seconds,
+                subtitle_path=str(subtitle_path) if subtitle_path else None,
+            )
 
             upload_file(
                 str(output_path),
@@ -118,6 +163,7 @@ def create_clip(
         raise
 
     except Exception as exc:
+        logger.exception("Clip creation failed")
         db.rollback()
 
         if uploaded_to_storage:

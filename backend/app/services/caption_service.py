@@ -17,22 +17,35 @@ def get_whisper_model():
     return _model
 
 
+
 def generate_captions(video_path: str) -> dict:
     model = get_whisper_model()
 
     segments, info = model.transcribe(
         video_path,
         beam_size=5,
-        vad_filter=True,
+        vad_filter=False,
+        word_timestamps=True,
     )
 
     captions = []
 
     for segment in segments:
+        words = []
+
+        if segment.words:
+            for word in segment.words:
+                words.append({
+                    "start": round(word.start, 2),
+                    "end": round(word.end, 2),
+                    "text": word.word.strip(),
+                })
+
         captions.append({
             "start": round(segment.start, 2),
             "end": round(segment.end, 2),
             "text": segment.text.strip(),
+            "words": words,
         })
 
     return {
@@ -43,6 +56,7 @@ def generate_captions(video_path: str) -> dict:
         "total_segments": len(captions),
         "captions": captions,
     }
+
 
 
 def format_srt(captions: list) -> str:

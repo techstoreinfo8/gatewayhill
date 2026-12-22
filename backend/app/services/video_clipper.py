@@ -10,6 +10,7 @@ def create_video_clip(
     end_seconds: float,
     remove_start_seconds: float | None = None,
     remove_end_seconds: float | None = None,
+    subtitle_path: str | None = None,
 ) -> dict:
     source = Path(input_path).resolve()
     destination = Path(output_path).resolve()
@@ -24,6 +25,12 @@ def create_video_clip(
         raise ValueError("End time must be greater than start time.")
 
     destination.parent.mkdir(parents=True, exist_ok=True)
+
+    subtitle_file = None
+    if subtitle_path:
+        subtitle_file = Path(subtitle_path).resolve()
+        if not subtitle_file.is_file():
+            raise FileNotFoundError("ASS subtitle file not found.")
 
     if remove_start_seconds is None and remove_end_seconds is None:
         segments = [(start_seconds, end_seconds)]
@@ -51,6 +58,7 @@ def create_video_clip(
 
     if len(segments) == 1:
         start, end = segments[0]
+
         command = [
             "ffmpeg", "-y",
             "-ss", str(start),
@@ -58,30 +66,48 @@ def create_video_clip(
             "-t", str(end - start),
             "-map", "0:v:0",
             "-map", "0:a?",
+        ]
+
+        if subtitle_file:
+            command.extend([
+                "-vf", f"ass=filename='{subtitle_file.name}'",
+            ])
+
+        command.extend([
             "-c:v", "libx264",
             "-preset", "veryfast",
             "-crf", "23",
             "-c:a", "aac",
             "-movflags", "+faststart",
             str(destination),
-        ]
+        ])
+
     else:
+        filter_graph = (
+            f"[0:v]trim=start={segments[0][0]}:end={segments[0][1]},"
+            "setpts=PTS-STARTPTS[v0];"
+            f"[0:a]atrim=start={segments[0][0]}:end={segments[0][1]},"
+            "asetpts=PTS-STARTPTS[a0];"
+            f"[0:v]trim=start={segments[1][0]}:end={segments[1][1]},"
+            "setpts=PTS-STARTPTS[v1];"
+            f"[0:a]atrim=start={segments[1][0]}:end={segments[1][1]},"
+            "asetpts=PTS-STARTPTS[a1];"
+            "[v0][a0][v1][a1]concat=n=2:v=1:a=1[outv][outa]"
+        )
+
+        video_output = "[outv]"
+
+        if subtitle_file:
+            filter_graph += (
+                f";[outv]ass=filename='{subtitle_file.name}'[captioned]"
+            )
+            video_output = "[captioned]"
+
         command = [
             "ffmpeg", "-y",
             "-i", str(source),
-            "-filter_complex",
-            (
-                f"[0:v]trim=start={segments[0][0]}:end={segments[0][1]},"
-                "setpts=PTS-STARTPTS[v0];"
-                f"[0:a]atrim=start={segments[0][0]}:end={segments[0][1]},"
-                "asetpts=PTS-STARTPTS[a0];"
-                f"[0:v]trim=start={segments[1][0]}:end={segments[1][1]},"
-                "setpts=PTS-STARTPTS[v1];"
-                f"[0:a]atrim=start={segments[1][0]}:end={segments[1][1]},"
-                "asetpts=PTS-STARTPTS[a1];"
-                "[v0][a0][v1][a1]concat=n=2:v=1:a=1[outv][outa]"
-            ),
-            "-map", "[outv]",
+            "-filter_complex", filter_graph,
+            "-map", video_output,
             "-map", "[outa]",
             "-c:v", "libx264",
             "-preset", "veryfast",
@@ -98,6 +124,7 @@ def create_video_clip(
             text=True,
             timeout=600,
             check=True,
+            cwd=subtitle_file.parent if subtitle_file else None,
         )
 
         if not destination.is_file() or destination.stat().st_size == 0:
