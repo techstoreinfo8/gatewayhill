@@ -215,7 +215,11 @@ async def generate_slideshow(
 )
 
             output_path = temp_path / "slideshow.mp4"
-
+            logger.info(
+            "SLIDESHOW: Starting FFmpeg processing. Photos=%s, duration=%s",
+            len(image_paths),
+            duration,
+            )
             result = create_slideshow(
                 image_paths=image_paths,
                 output_path=str(output_path),
@@ -224,7 +228,10 @@ async def generate_slideshow(
                 music_volume=music_volume / 100,
                 overlay_path=overlay_path,
             )
-
+            logger.info(
+            "SLIDESHOW: FFmpeg completed. Output size=%s bytes",
+             output_path.stat().st_size,
+            )
             upload_file(
                 str(output_path),
                 object_key,
