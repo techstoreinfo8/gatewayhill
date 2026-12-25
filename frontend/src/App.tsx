@@ -2544,18 +2544,21 @@ const handleRemovePhotoBackground = async () => {
                   onChange={handleUpload}
                 />
 
-                <button
-                  onClick={() => fileInputRef.current?.click()}
-                  disabled={uploading}
-                  className="mt-7 flex items-center gap-2 rounded-xl bg-white px-5 py-3 text-sm font-bold text-slate-950 hover:bg-slate-200 disabled:cursor-not-allowed disabled:opacity-60"
-                >
+                <label
+  htmlFor="gatewayhill-video-upload"
+  className={`mt-7 inline-flex items-center gap-2 rounded-xl px-5 py-3 text-sm font-bold ${
+    uploading
+      ? 'cursor-not-allowed opacity-60'
+      : 'cursor-pointer bg-white text-slate-950 hover:bg-slate-200'
+  }`}
+>
                   {uploading ? (
                     <Loader2 size={17} className="animate-spin" />
                   ) : (
                     <Upload size={17} />
                   )}
                   {uploading ? 'Uploading...' : 'Upload video'}
-                </button>
+               </label>
 
                 {uploading && (
                   <p className="mt-3 text-sm text-violet-300">
