@@ -4,8 +4,6 @@ import logging
 from fastapi import APIRouter, File, HTTPException, UploadFile
 from fastapi.responses import Response
 
-from app.services.background_remover_service import remove_image_background
-
 logger = logging.getLogger(__name__)
 
 router = APIRouter(
@@ -47,6 +45,8 @@ async def remove_background(
         )
 
     try:
+        from app.services.background_remover_service import remove_image_background
+
         output_bytes = remove_image_background(image_bytes)
 
         return Response(

@@ -1,3 +1,4 @@
+
 import logging
 import tempfile
 from pathlib import Path
@@ -10,6 +11,7 @@ from sqlalchemy.orm import Session
 from app.core.database import get_db
 from app.models import Video, Clip
 from app.schemas.clip import ClipCreateRequest
+from app.services.job_runner import clip_processing_lock
 from app.services.video_clipper import create_video_clip
 from app.services.animated_caption_service import (
     create_ass_subtitles,
@@ -24,6 +26,7 @@ from app.services.storage import (
 )
 
 logger = logging.getLogger(__name__)
+
 router = APIRouter(
     prefix="/api/clips",
     tags=["Video Clips"],
@@ -62,84 +65,87 @@ def create_clip(
     uploaded_to_storage = False
 
     try:
-        with tempfile.TemporaryDirectory() as temp_dir:
-            temp_path = Path(temp_dir)
-            source_path = temp_path / video.saved_filename
-            output_path = temp_path / filename
+        with clip_processing_lock:
+            with tempfile.TemporaryDirectory() as temp_dir:
+                temp_path = Path(temp_dir)
+                source_path = temp_path / video.saved_filename
+                output_path = temp_path / filename
 
-            download_file(video.file_path, source_path)
+                download_file(video.file_path, source_path)
 
-            subtitle_path = None
+                subtitle_path = None
 
-            if request.captions or request.text_overlays:
-                if not check_ass_support():
-                    raise HTTPException(
-                        status_code=503,
-                        detail="Animated captions are unavailable in this FFmpeg build.",
+                if request.captions or request.text_overlays:
+                    if not check_ass_support():
+                        raise HTTPException(
+                            status_code=503,
+                            detail="Animated captions are unavailable in this FFmpeg build.",
+                        )
+
+                    metadata = extract_video_metadata(str(source_path))
+
+                    if not metadata.get("width") or not metadata.get("height"):
+                        raise HTTPException(
+                            status_code=400,
+                            detail="Unable to determine original video dimensions.",
+                        )
+
+                    subtitle_path = temp_path / "captions.ass"
+
+                    create_ass_subtitles(
+                        captions=[
+                            caption.model_dump()
+                            for caption in (request.captions or [])
+                        ],
+                        output_path=str(subtitle_path),
+                        video_width=metadata["width"],
+                        video_height=metadata["height"],
+                        start_seconds=request.start_seconds,
+                        end_seconds=request.end_seconds,
+                        remove_start_seconds=request.remove_start_seconds,
+                        remove_end_seconds=request.remove_end_seconds,
+                        font_size=request.caption_font_size,
+                        caption_color=request.caption_color,
+                        text_overlays=[
+                            overlay.model_dump()
+                            for overlay in request.text_overlays
+                        ],
                     )
 
-                metadata = extract_video_metadata(str(source_path))
-
-                if not metadata.get("width") or not metadata.get("height"):
-                    raise HTTPException(
-                        status_code=400,
-                        detail="Unable to determine original video dimensions.",
-                    )
-
-                subtitle_path = temp_path / "captions.ass"
-
-                create_ass_subtitles(                                
-                    captions=[
-                        caption.model_dump()
-                        for caption in (request.captions or [])
-                    ],
-                    output_path=str(subtitle_path),
-                    video_width=metadata["width"],
-                    video_height=metadata["height"],
+                result = create_video_clip(
+                    input_path=str(source_path),
+                    output_path=str(output_path),
                     start_seconds=request.start_seconds,
                     end_seconds=request.end_seconds,
                     remove_start_seconds=request.remove_start_seconds,
                     remove_end_seconds=request.remove_end_seconds,
-                    font_size=request.caption_font_size,
-                    caption_color=request.caption_color,
-                    text_overlays=[
-                        overlay.model_dump()
-                        for overlay in request.text_overlays
-                    ],
+                    subtitle_path=(
+                        str(subtitle_path) if subtitle_path else None
+                    ),
                 )
 
-            result = create_video_clip(
-                input_path=str(source_path),
-                output_path=str(output_path),
-                start_seconds=request.start_seconds,
-                end_seconds=request.end_seconds,
-                remove_start_seconds=request.remove_start_seconds,
-                remove_end_seconds=request.remove_end_seconds,
-                subtitle_path=str(subtitle_path) if subtitle_path else None,
-            )
+                upload_file(
+                    str(output_path),
+                    object_key,
+                    content_type="video/mp4",
+                )
+                uploaded_to_storage = True
 
-            upload_file(
-                str(output_path),
-                object_key,
-                content_type="video/mp4",
-            )
-            uploaded_to_storage = True
+                clip = Clip(
+                    id=clip_id,
+                    video_id=video.id,
+                    filename=filename,
+                    file_path=object_key,
+                    start_seconds=request.start_seconds,
+                    end_seconds=request.end_seconds,
+                    duration_seconds=result["duration_seconds"],
+                    size_bytes=result["size_bytes"],
+                    status="completed",
+                )
 
-            clip = Clip(
-                id=clip_id,
-                video_id=video.id,
-                filename=filename,
-                file_path=object_key,
-                start_seconds=request.start_seconds,
-                end_seconds=request.end_seconds,
-                duration_seconds=result["duration_seconds"],
-                size_bytes=result["size_bytes"],
-                status="completed",
-            )
-
-            db.add(clip)
-            db.commit()
-            db.refresh(clip)
+                db.add(clip)
+                db.commit()
+                db.refresh(clip)
 
         return {
             "success": True,
@@ -158,8 +164,10 @@ def create_clip(
 
     except HTTPException:
         db.rollback()
+
         if uploaded_to_storage:
             delete_file(object_key)
+
         raise
 
     except Exception as exc:

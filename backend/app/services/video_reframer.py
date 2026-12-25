@@ -27,7 +27,8 @@ def create_vertical_video(
             "crop=1080:1920"
         ),
         "-c:v", "libx264",
-        "-preset", "veryfast",
+        "-preset", "ultrafast",
+        "-threads", "1",
         "-crf", "23",
         "-pix_fmt", "yuv420p",
         "-c:a", "aac",

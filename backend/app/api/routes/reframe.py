@@ -15,6 +15,7 @@ from fastapi.responses import RedirectResponse
 from sqlalchemy.orm import Session
 
 from app.core.database import get_db
+from app.services.job_runner import clip_processing_lock
 from app.models import Video
 from app.services.tracking_jobs import (
     create_tracking_job,
@@ -29,6 +30,8 @@ from app.services.storage import (
     create_presigned_url,
     delete_file,
 )
+from app.services.video_reframer import create_vertical_video
+from app.services.subject_tracker import create_subject_tracked_video
 
 logger = logging.getLogger(__name__)
 
@@ -77,18 +80,19 @@ def process_tracking_job(
         def report_progress(progress_data: dict):
             update_tracking_job(job_id, progress_data)
 
-        result = create_subject_tracked_video(
-            str(video_path),
-            str(output_path),
-            progress_callback=report_progress,
-        )
+        with clip_processing_lock:
+            result = create_subject_tracked_video(
+                str(video_path),
+                str(output_path),
+                progress_callback=report_progress,
+            )
 
-        upload_file(
-            str(output_path),
-            object_key,
-            content_type="video/mp4",
-        )
-        uploaded = True
+            upload_file(
+                str(output_path),
+                object_key,
+                content_type="video/mp4",
+            )
+            uploaded = True
 
         update_tracking_job(
             job_id,
@@ -159,20 +163,21 @@ def create_reframed_video(
     uploaded = False
 
     try:
-        temp_dir, video_path = download_source_video(video)
-        output_path = Path(temp_dir) / output_filename
+        with clip_processing_lock:
+            temp_dir, video_path = download_source_video(video)
+            output_path = Path(temp_dir) / output_filename
 
-        result = create_vertical_video(
-            str(video_path),
-            str(output_path),
-        )
+            result = create_vertical_video(
+                str(video_path),
+                str(output_path),
+            )
 
-        upload_file(
-            str(output_path),
-            object_key,
-            content_type="video/mp4",
-        )
-        uploaded = True
+            upload_file(
+                str(output_path),
+                object_key,
+                content_type="video/mp4",
+            )
+            uploaded = True
 
         return {
             "success": True,
@@ -284,17 +289,18 @@ def create_subject_tracked_reframe(
         temp_dir, video_path = download_source_video(video)
         output_path = Path(temp_dir) / output_filename
 
-        result = create_subject_tracked_video(
-            str(video_path),
-            str(output_path),
-        )
+        with clip_processing_lock:
+            result = create_subject_tracked_video(
+                str(video_path),
+                str(output_path),
+            )
 
-        upload_file(
-            str(output_path),
-            object_key,
-            content_type="video/mp4",
-        )
-        uploaded = True
+            upload_file(
+                str(output_path),
+                object_key,
+                content_type="video/mp4",
+            )
+            uploaded = True
 
         return {
             "success": True,

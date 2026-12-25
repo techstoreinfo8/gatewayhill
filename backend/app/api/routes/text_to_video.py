@@ -1,5 +1,5 @@
 
-import threading
+from app.services.job_runner import submit_job
 from pathlib import Path
 from uuid import UUID
 
@@ -37,12 +37,11 @@ def create_video(request: TextToVideoRequest):
 
     job_id = create_text_to_video_job(prompt)
 
-    worker = threading.Thread(
-        target=process_text_to_video_job,
-        args=(job_id, prompt),
-        daemon=True,
+    submit_job(
+        process_text_to_video_job,
+        job_id,
+        prompt,
     )
-    worker.start()
 
     return {
         "success": True,

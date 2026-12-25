@@ -24,6 +24,7 @@ from sqlalchemy.orm import Session
 from sqlalchemy import select
 
 from app.core.database import Base, engine, get_db
+from app.services.job_runner import clip_processing_lock
 from app.models import Video, Clip
 from app.api.routes.clips import router as clips_router
 from app.api.routes.captions import router as captions_router
@@ -420,6 +421,7 @@ def stream_video(
         ) from exc
 
 
+
 @app.get("/api/videos/{video_id}/audio")
 def get_video_audio(
     video_id: str,
@@ -439,108 +441,112 @@ def get_video_audio(
             detail="Video storage reference is invalid.",
         )
 
-    temp_dir = tempfile.mkdtemp(
-        prefix="gatewayhill-audio-"
-    )
-
-    input_path = Path(temp_dir) / "input_video"
-    output_path = Path(temp_dir) / "audio.wav"
-
-    try:
-        # Download original video from Supabase
-        download_file(
-            video.file_path,
-            input_path,
-        )
-        probe = subprocess.run(
-            [
-                "ffprobe",
-                "-v", "error",
-                "-show_entries", "stream=codec_type,codec_name",
-                "-of", "json",
-                str(input_path),
-            ],
-            capture_output=True,
-            text=True,
-            timeout=30,
-            check=True,
+    with clip_processing_lock:
+        temp_dir = tempfile.mkdtemp(
+            prefix="gatewayhill-audio-"
         )
 
-        logger.info(
-            "Downloaded video streams: %s",
-            probe.stdout,
-        )
+        input_path = Path(temp_dir) / "input_video"
+        output_path = Path(temp_dir) / "audio.wav"
 
-        import json
-
-        streams = json.loads(probe.stdout or "{}").get("streams", [])
-
-        has_audio = any(
-            stream.get("codec_type") == "audio"
-            for stream in streams
-        )
-
-        if not has_audio:
-            raise HTTPException(
-                status_code=400,
-                detail="This video does not contain an audio track.",
+        try:
+            download_file(
+                video.file_path,
+                input_path,
             )
-        # Extract lightweight mono WAV audio
-        subprocess.run(
-            [
-                "ffmpeg",
-                "-y",
-                "-i", str(input_path),
-                "-vn",
-                "-ac", "1",
-                "-ar", "16000",
-                "-c:a", "pcm_s16le",
-                str(output_path),
-            ],
-            check=True,
-            stdout=subprocess.DEVNULL,
-            stderr=subprocess.PIPE,
-            text=True,
-            timeout=300,
-        )
 
-        if not output_path.exists():
-            raise RuntimeError("Audio extraction failed.")
+            probe = subprocess.run(
+                [
+                    "ffprobe",
+                    "-v", "error",
+                    "-show_entries", "stream=codec_type,codec_name",
+                    "-of", "json",
+                    str(input_path),
+                ],
+                capture_output=True,
+                text=True,
+                timeout=30,
+                check=True,
+            )
 
-        return FileResponse(
-            path=output_path,
-            media_type="audio/wav",
-            filename="audio.wav",
-            background=BackgroundTask(
-                shutil.rmtree,
+            logger.info(
+                "Downloaded video streams: %s",
+                probe.stdout,
+            )
+
+            import json
+
+            streams = json.loads(
+                probe.stdout or "{}"
+            ).get("streams", [])
+
+            has_audio = any(
+                stream.get("codec_type") == "audio"
+                for stream in streams
+            )
+
+            if not has_audio:
+                raise HTTPException(
+                    status_code=400,
+                    detail="This video does not contain an audio track.",
+                )
+
+            subprocess.run(
+                [
+                    "ffmpeg",
+                    "-y",
+                    "-i", str(input_path),
+                    "-vn",
+                    "-ac", "1",
+                    "-ar", "16000",
+                    "-c:a", "pcm_s16le",
+                    str(output_path),
+                ],
+                check=True,
+                stdout=subprocess.DEVNULL,
+                stderr=subprocess.PIPE,
+                text=True,
+                timeout=300,
+            )
+
+            if not output_path.exists():
+                raise RuntimeError("Audio extraction failed.")
+
+            return FileResponse(
+                path=output_path,
+                media_type="audio/wav",
+                filename="audio.wav",
+                background=BackgroundTask(
+                    shutil.rmtree,
+                    temp_dir,
+                    ignore_errors=True,
+                ),
+            )
+
+        except Exception as exc:
+            shutil.rmtree(
                 temp_dir,
                 ignore_errors=True,
-            ),
-        )
-
-    except Exception as exc:
-        shutil.rmtree(
-            temp_dir,
-            ignore_errors=True,
-        )
-        if isinstance(exc, HTTPException):
-            raise
-
-        if isinstance(exc, subprocess.CalledProcessError):
-            logger.error(
-                "FFmpeg error details: %s",
-                exc.stderr,
             )
 
-        logger.exception(
-            "Audio extraction failed for video %s",
-            video_id,
-        )
+            if isinstance(exc, HTTPException):
+                raise
 
-        raise HTTPException(
-            status_code=500,
-            detail="Unable to extract video audio.",
-        ) from exc
+            if isinstance(exc, subprocess.CalledProcessError):
+                logger.error(
+                    "FFmpeg error details: %s",
+                    exc.stderr,
+                )
+
+            logger.exception(
+                "Audio extraction failed for video %s",
+                video_id,
+            )
+
+            raise HTTPException(
+                status_code=500,
+                detail="Unable to extract video audio.",
+            ) from exc
 
 from app.api.routes.voiceover import router as voiceover_router
 
@@ -549,7 +555,6 @@ app.include_router(voiceover_router)
 from app.api.routes.text_to_video import router as text_to_video_router
 from app.api.routes.image_studio import router as image_studio_router
 from app.api.routes.background_remover import router as background_remover_router
-
 app.include_router(text_to_video_router)
 app.include_router(image_studio_router)
 app.include_router(background_remover_router)

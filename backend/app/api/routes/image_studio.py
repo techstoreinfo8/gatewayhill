@@ -1,5 +1,5 @@
 
-import threading
+from app.services.job_runner import submit_job
 from pathlib import Path
 from uuid import UUID
 
@@ -70,18 +70,13 @@ def create_image(request: ImageStudioRequest):
         request.aspect_ratio,
     )
 
-    worker = threading.Thread(
-        target=process_image_job,
-        args=(
-            job_id,
-            prompt,
-            request.style,
-            request.aspect_ratio,
-        ),
-        daemon=True,
+    submit_job(
+        process_image_job,
+        job_id,
+        prompt,
+        request.style,
+        request.aspect_ratio,
     )
-
-    worker.start()
 
     return {
         "success": True,
