@@ -2770,7 +2770,7 @@ const handleRemovePhotoBackground = async () => {
 
           <section className="space-y-6 rounded-2xl border border-violet-500/20 bg-[#101624] p-6">
 
-  {/* Video Upload */}
+    {/* Video Upload */}
   <div>
     <h2 className="text-lg font-semibold text-white">
       Upload your video
@@ -2779,14 +2779,26 @@ const handleRemovePhotoBackground = async () => {
       MP4 and MOV formats supported.
     </p>
 
-    <button
-      onClick={() => fileInputRef.current?.click()}
-      disabled={uploading}
-      className="mt-4 flex items-center gap-2 rounded-xl bg-violet-600 px-5 py-3 text-sm font-semibold text-white hover:bg-violet-500 disabled:opacity-50"
-    >
-      <Upload size={17} />
-      {uploading ? 'Uploading...' : 'Upload Video'}
-    </button>
+    <input
+  id="clipper-video-upload"
+  type="file"
+  accept=".mp4,.mov,video/mp4,video/quicktime"
+  className="hidden"
+  disabled={uploading}
+  onChange={handleUpload}
+/>
+
+<label
+  htmlFor="clipper-video-upload"
+  className={`mt-4 inline-flex items-center gap-2 rounded-xl px-5 py-3 text-sm font-semibold ${
+    uploading
+      ? 'cursor-not-allowed opacity-50'
+      : 'cursor-pointer bg-violet-600 text-white hover:bg-violet-500'
+  }`}
+>
+  <Upload size={17} />
+  {uploading ? 'Uploading...' : 'Upload Video'}
+</label>
   </div>
 
   <div className="border-t border-white/10" />
