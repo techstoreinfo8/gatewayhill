@@ -1,6 +1,34 @@
-
 import subprocess
 from pathlib import Path
+
+from PIL import Image, ImageOps
+
+
+def optimize_image(image_path: str, output_path: str) -> None:
+    """Resize and optimize an image before FFmpeg processing."""
+    with Image.open(image_path) as source:
+        image = ImageOps.exif_transpose(source)
+        image.thumbnail(
+            (1280, 720),
+            Image.Resampling.LANCZOS,
+        )
+
+        background = Image.new("RGB", (1280, 720), "black")
+
+        x = (1280 - image.width) // 2
+        y = (720 - image.height) // 2
+
+        if image.mode == "RGBA":
+            background.paste(image, (x, y), image)
+        else:
+            background.paste(image.convert("RGB"), (x, y))
+
+        background.save(
+            output_path,
+            "JPEG",
+            quality=85,
+            optimize=True,
+        )
 
 
 def create_slideshow(
@@ -27,13 +55,26 @@ def create_slideshow(
         if not Path(image).is_file():
             raise FileNotFoundError(f"Photo not found: {image}")
 
+    # Preprocess images to reduce FFmpeg memory usage.
+    optimized_dir = destination.parent / "optimized_images"
+    optimized_dir.mkdir(parents=True, exist_ok=True)
+
+    optimized_paths = []
+
+    for index, image in enumerate(image_paths):
+        optimized_path = optimized_dir / f"photo_{index}.jpg"
+
+        optimize_image(image, str(optimized_path))
+        optimized_paths.append(str(optimized_path))
+
     duration = len(image_paths) * image_duration
 
     command = ["ffmpeg", "-y"]
 
-    for image in image_paths:
+    for image in optimized_paths:
         command.extend([
             "-loop", "1",
+            "-framerate", "30",
             "-t", str(image_duration),
             "-i", image,
         ])
@@ -44,7 +85,8 @@ def create_slideshow(
         if not Path(overlay_path).is_file():
             raise FileNotFoundError("Overlay image not found.")
 
-        overlay_index = len(image_paths)
+        overlay_index = len(optimized_paths)
+
         command.extend([
             "-loop", "1",
             "-framerate", "30",
@@ -58,28 +100,28 @@ def create_slideshow(
         if not Path(music_path).is_file():
             raise FileNotFoundError("Music file not found.")
 
-        music_index = len(image_paths) + (
+        music_index = len(optimized_paths) + (
             1 if overlay_path else 0
         )
+
         command.extend(["-i", music_path])
 
     filters = []
 
-    for index in range(len(image_paths)):
+    for index in range(len(optimized_paths)):
         filters.append(
             f"[{index}:v]"
-            "scale=1280:720:force_original_aspect_ratio=decrease,"
-            "pad=1280:720:(ow-iw)/2:(oh-ih)/2,"
+            "scale=1280:720,"
             "setsar=1,fps=30,format=yuv420p"
             f"[v{index}]"
         )
 
     inputs = "".join(
-        f"[v{i}]" for i in range(len(image_paths))
+        f"[v{i}]" for i in range(len(optimized_paths))
     )
 
     filters.append(
-        f"{inputs}concat=n={len(image_paths)}:v=1:a=0[basev]"
+        f"{inputs}concat=n={len(optimized_paths)}:v=1:a=0[basev]"
     )
 
     if overlay_index is not None:
@@ -109,7 +151,8 @@ def create_slideshow(
 
     command.extend([
         "-c:v", "libx264",
-        "-preset", "veryfast",
+        "-preset", "ultrafast",
+        "-threads", "1",
         "-crf", "23",
         "-t", str(duration),
         "-movflags", "+faststart",
