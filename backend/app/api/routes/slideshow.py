@@ -98,31 +98,53 @@ async def generate_slideshow(
             }
 
             for index, photo in enumerate(photos):
-                content = await photo.read(MAX_PHOTO_SIZE + 1)
+                image_path = temp_path / (
+                    f"photo_{index}{photo_extensions[photo.content_type]}"
+                )
 
-                if len(content) > MAX_PHOTO_SIZE:
-                    raise HTTPException(
-                        status_code=413,
-                        detail="Each photo must be 20 MB or smaller.",
-                    )
+                total_size = 0
 
-                image_path = temp_path / f"photo_{index}{photo_extensions[photo.content_type]}"
-                image_path.write_bytes(content)
+                with image_path.open("wb") as image_file:
+                    while True:
+                        chunk = await photo.read(1024 * 1024)
+
+                        if not chunk:
+                            break
+
+                        total_size += len(chunk)
+
+                        if total_size > MAX_PHOTO_SIZE:
+                            raise HTTPException(
+                                status_code=413,
+                                detail="Each photo must be 20 MB or smaller.",
+                            )
+
+                        image_file.write(chunk)
+
                 image_paths.append(str(image_path))
 
             music_path = None
 
             if music:
-                music_content = await music.read(MAX_MUSIC_SIZE + 1)
-
-                if len(music_content) > MAX_MUSIC_SIZE:
-                    raise HTTPException(
-                        status_code=413,
-                        detail="Music file must be 50 MB or smaller.",
-                    )
-
                 music_path = str(temp_path / "music_upload")
-                Path(music_path).write_bytes(music_content)
+                total_size = 0
+
+                with Path(music_path).open("wb") as music_file:
+                    while True:
+                        chunk = await music.read(1024 * 1024)
+
+                        if not chunk:
+                            break
+
+                        total_size += len(chunk)
+
+                        if total_size > MAX_MUSIC_SIZE:
+                            raise HTTPException(
+                                status_code=413,
+                                detail="Music file must be 50 MB or smaller.",
+                            )
+
+                        music_file.write(chunk)
         
             try:
                 stickers = json.loads(stickers_json)
